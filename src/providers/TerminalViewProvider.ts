@@ -36,6 +36,7 @@ import type { GitDecorationProvider } from "./gitDecorationProvider";
 import { affectsHoverPreview, readHoverPreviewSettings, updateHoverPreviewSetting } from "./hoverPreviewSettings";
 import { openExternalLink } from "./openExternalLink";
 import { DEFAULT_FIND_FILES_MAX_RESULTS, openFileLink } from "./openFileLink";
+import { handleOsc52Copy } from "./osc52Clipboard";
 import { handleInsertOsDropPaths } from "./osDropPaths";
 import { isValidPreviewRequest } from "./previewValidation";
 import { signalPaneEngaged, signalPaneInput, signalPanesPresented, signalSurfaceReady } from "./surfaceSignals";
@@ -1485,6 +1486,10 @@ export class TerminalViewProvider implements vscode.WebviewViewProvider {
           if (typeof message.url === "string") {
             void openExternalLink(message.url);
           }
+          break;
+
+        case "osc52Copy":
+          void handleOsc52Copy(message);
           break;
 
         case "openFile":

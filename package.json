@@ -229,6 +229,11 @@
           "scope": "application",
           "description": "Block auto-preview for dotfiles (.env, .bashrc), known-sensitive folders (.git, .ssh, .aws, node_modules), and files outside the workspace. The user can press Cmd (macOS) / Ctrl (Win/Linux) during the hover to override. Application-scoped: a hostile workspace cannot disable this trust policy via .vscode/settings.json."
         },
+        "portaterm.clipboard.osc52Write": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let programs running in the terminal copy to the clipboard with OSC 52. zellij and tmux copy a mouse selection this way, and so do editors over SSH. Reading the clipboard through OSC 52 is never allowed."
+        },
         "portaterm.fileTree.autoReveal": {
           "type": [
             "boolean",

@@ -152,6 +152,7 @@ Key settings under `portaterm.*` (see the Settings UI for the full list):
 | `fontFamily` | `""` | Empty = inherit from VS Code. |
 | `cursorBlink` | `true` | Cursor blink. |
 | `defaultCwd` | `""` | Empty = workspace root or `$HOME`. |
+| `clipboard.osc52Write` | `true` | Let programs in the terminal copy with OSC 52 — how zellij and tmux copy a mouse selection, and editors over SSH. Reading the clipboard is never allowed. |
 | `sessionRestore.enabled` | `true` | Restore terminal scrollback and metadata across VS Code restarts. |
 | `sessionRestore.resumeClaude` | `all` | Which restored tabs resume the Claude conversation they were running: `all`, `pinned`, or `off`. |
 | `agentNotifications.enabled` | `false` | Notify when an agent you cannot see is waiting for your approval or answer. |

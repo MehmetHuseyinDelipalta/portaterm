@@ -27,6 +27,7 @@ import { createLeaf, getAllSessionIds } from "../SplitModel";
 import type { TerminalInstance, WebviewStateStore } from "../state/WebviewStateStore";
 import type { ThemeManager } from "../theme/ThemeManager";
 import { ensureCanvasFontLeadingWhitespaceFix } from "./canvasFontFix";
+import { registerOsc52Copy } from "./osc52";
 import { applyTitleChange } from "./titleSignature";
 import { trackUserInput } from "./userInputSignal";
 
@@ -321,6 +322,11 @@ export class TerminalFactory {
     terminal.loadAddon(fitAddon);
     terminal.loadAddon(webLinksAddon);
     terminal.loadAddon(searchAddon);
+    // zellij / tmux copy a mouse selection through OSC 52; the host writes it
+    // to the clipboard, where the webview's own clipboard API may be refused.
+    registerOsc52Copy(terminal, (text) => {
+      this.postMessage({ type: "osc52Copy", text });
+    });
 
     // Build the hover-preview controller + renderers + popup for this terminal.
     // The controller is also registered in `hoverControllers` so main.ts can

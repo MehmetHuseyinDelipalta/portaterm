@@ -653,6 +653,26 @@ export interface RequestVaultContextCwdMessage {
  * `subagentPreviewResponse` echoing `requestId`. See:
  * asimov/changes/preview-subagent-popup/design.md D3.
  */
+/**
+ * Longest text an OSC 52 copy may put on the clipboard, in UTF-16 code units on
+ * the host and in decoded bytes in the webview. A program that writes more is
+ * ignored rather than truncated: half a selection on the clipboard is worse
+ * than the clipboard the user already had.
+ */
+export const OSC52_MAX_TEXT_LENGTH = 1_048_576;
+
+/**
+ * Webview → host: a program in the terminal asked, through OSC 52, to put `text`
+ * on the clipboard — zellij and tmux copy a mouse selection this way, and so
+ * does a remote editor over SSH. The host writes it with the VS Code clipboard
+ * unless `portaterm.clipboard.osc52Write` is off. Reading the clipboard back
+ * (an OSC 52 query) is never offered.
+ */
+export interface Osc52CopyMessage {
+  type: "osc52Copy";
+  text: string;
+}
+
 /** Webview captured an image paste; host mirrors it to the OS clipboard then signals the PTY. */
 export interface PasteClipboardImageMessage {
   type: "pasteClipboardImage";
@@ -1935,6 +1955,7 @@ export type WebViewToExtensionMessage =
   | ToggleMaximizedPanelMessage
   | TerminalNavigationCommittedMessage
   | OpenLinkMessage
+  | Osc52CopyMessage
   | OpenFileMessage
   | RequestFilePreviewMessage
   | RequestReadDirectoryMessage
