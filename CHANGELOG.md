@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.51.0] — 2026-12-03
+
+### Added
+
+- **Copying a mouse selection in zellij and tmux reaches the clipboard.** zellij, and tmux with `set-clipboard on`, take over the mouse and copy what you select by asking the terminal through OSC 52; Portaterm ignored that request, so nothing was copied. It now writes the text to the clipboard, as editors over SSH that copy the same way also expect. Programs can only write the clipboard this way, never read it. The new `portaterm.clipboard.osc52Write` setting (on by default) turns it off.
+
 ## [0.50.0] — 2026-11-25
 
 ### Added
