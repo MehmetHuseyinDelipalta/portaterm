@@ -86,6 +86,7 @@ import { hasCurrentCursorApproval, hasStrictCursorTitle } from "./terminal/Curso
 import { createPaneEvidenceReporter } from "./terminal/paneEvidenceReporter";
 import { formatRestoreDivider } from "./terminal/restoreDivider";
 import { TerminalActivityTracker } from "./terminal/TerminalActivityTracker";
+import { TerminalCompositionTracker } from "./terminal/TerminalCompositionTracker";
 import { TerminalFactory } from "./terminal/TerminalFactory";
 import { ThemeManager } from "./theme/ThemeManager";
 import { showBanner } from "./ui/BannerService";
@@ -134,7 +135,7 @@ const hoverPreviewSettingsStore: { settings: HoverPreviewSettings } = {
 const vscode = acquireVsCodeApi();
 const store = new WebviewStateStore(vscode);
 const themeManager = new ThemeManager("sidebar");
-let isComposing = false;
+const compositionTracker = new TerminalCompositionTracker();
 /**
  * Pane title + waiting evidence for the extension host's window-wide presence
  * view. Ungated by which body this surface is showing: presence is window
@@ -174,7 +175,7 @@ const factory = new TerminalFactory({
     // the two can never come to different answers about one pane.
     activityTracker.setTitle(sessionId, rawTitle);
   },
-  getIsComposing: () => isComposing,
+  getIsComposing: () => compositionTracker.active,
   getHoverPreviewTheme: () => themeStore.kind,
   getHoverPreviewSettings: () => hoverPreviewSettingsStore.settings,
 });
@@ -1622,12 +1623,10 @@ function bootstrap(): void {
   }
   themeManager.applyBodyBackground();
 
-  document.addEventListener("compositionstart", () => {
-    isComposing = true;
-  });
-  document.addEventListener("compositionend", () => {
-    isComposing = false;
-  });
+  // A terminal's IME composition holds the shortcuts off until it ends, its
+  // input loses focus, the view is hidden, or 30s pass without a composition
+  // event — never until reload (see TerminalCompositionTracker).
+  compositionTracker.install(document);
   // Document-level capture handler — runs before xterm so events are
   // intercepted even if the embedding host (or another listener) would
   // otherwise consume them.
@@ -1659,7 +1658,8 @@ function bootstrap(): void {
   document.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
-      if (isComposing) {
+      // A composition in a text field is not tracked; its keys say so themselves.
+      if (compositionTracker.active || e.isComposing) {
         return;
       }
       // The find widget's input owns its own keys (Enter, Escape, Cmd+Left…);

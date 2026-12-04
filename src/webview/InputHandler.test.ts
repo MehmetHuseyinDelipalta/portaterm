@@ -96,6 +96,16 @@ describe("createKeyEventHandler", () => {
       expect(result).toBe(true);
       expect(deps.terminal.hasSelection).not.toHaveBeenCalled();
     });
+
+    it("returns true for a key the browser marks as composing, even when no composition is tracked", () => {
+      const deps = createDeps();
+      const handler = createKeyEventHandler(deps);
+
+      const event = makeKeyEvent({ key: "c", metaKey: true });
+      Object.defineProperty(event, "isComposing", { value: true });
+      expect(handler(event)).toBe(true);
+      expect(deps.terminal.hasSelection).not.toHaveBeenCalled();
+    });
   });
 
   describe("Ctrl+Tab", () => {

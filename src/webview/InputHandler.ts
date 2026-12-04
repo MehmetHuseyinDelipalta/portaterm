@@ -52,8 +52,9 @@ export function createKeyEventHandler(deps: KeyHandlerDeps): (event: KeyboardEve
       return true;
     }
 
-    // Don't intercept during IME composition
-    if (getIsComposing()) {
+    // Don't intercept during IME composition. The key's own flag covers a
+    // composition the tracker has not seen start (or already gave up on).
+    if (getIsComposing() || event.isComposing) {
       return true;
     }
 
