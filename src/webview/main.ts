@@ -41,6 +41,7 @@ import {
 import type { HoverPreviewThemeKind } from "./links/HoverPreviewController";
 import { createMessageRouter } from "./messaging/MessageRouter";
 import { createScrollbackDumpHandler } from "./messaging/scrollbackDumpHandler";
+import { hasOpenModal, yieldToOpenModal } from "./modalOwnership";
 import {
   applyTerminalNavigationProjection,
   navigationCatalogFromStore,
@@ -1658,6 +1659,17 @@ function bootstrap(): void {
   document.addEventListener(
     "keydown",
     (e: KeyboardEvent) => {
+      // An open modal dialog owns the keyboard: nothing here acts on the pane
+      // behind it, and a key aimed at xterm is consumed before xterm sees it.
+      // Cmd+W is still kept from VS Code, which would close the editor under
+      // the dialog — as in a text field, it closes nothing.
+      if (yieldToOpenModal(e)) {
+        if (isCloseTabShortcut(e, isMac)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
       // A composition in a text field is not tracked; its keys say so themselves.
       if (compositionTracker.active || e.isComposing) {
         return;
@@ -1784,6 +1796,10 @@ function bootstrap(): void {
     true,
   );
   document.addEventListener("keydown", (e: KeyboardEvent) => {
+    // Tabs do not switch under an open modal dialog.
+    if (hasOpenModal()) {
+      return;
+    }
     // The tabs the bar shows, in its order and under its scope.
     const tabIds = () => [...buildTabBarData(store, tabBarScope?.effectiveScope()).tabs.keys()];
     if (handleTabKeyboardShortcut(e, { tabIds, activeTabId: store.activeTabId, switchTab })) {
@@ -1825,7 +1841,8 @@ function bootstrap(): void {
     (e: KeyboardEvent) => {
       // A paste into a text field is that field's; probing for the active
       // pane would hand the clipboard's image to the terminal instead.
-      if (!isPasteShortcut(e, isMac) || isEditableTarget(e.target)) {
+      // Nor is one under an open modal dialog.
+      if (!isPasteShortcut(e, isMac) || isEditableTarget(e.target) || hasOpenModal()) {
         return;
       }
       imagePasteDeduper.reset();
@@ -1850,7 +1867,8 @@ function bootstrap(): void {
       pasteProbeTimer = setTimeout(() => {
         pasteProbeTimer = undefined;
         void probeClipboardForImageBlob().then((blob) => {
-          if (probeGeneration !== pasteProbeGeneration || imagePasteDeduper.wasHandled()) {
+          // A dialog opened while the clipboard was read now owns the paste.
+          if (probeGeneration !== pasteProbeGeneration || imagePasteDeduper.wasHandled() || hasOpenModal()) {
             return;
           }
           if (blob) {
@@ -1874,6 +1892,11 @@ function bootstrap(): void {
   document.addEventListener(
     "paste",
     (e: ClipboardEvent) => {
+      // An open modal dialog owns the paste; one aimed at xterm is consumed so
+      // xterm does not paste it into the shell behind the dialog.
+      if (yieldToOpenModal(e)) {
+        return;
+      }
       // Native paste into the field — text or image — not the terminal.
       if (isEditableTarget(e.target)) {
         return;
