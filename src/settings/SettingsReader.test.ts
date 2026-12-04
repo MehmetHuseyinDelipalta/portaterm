@@ -354,10 +354,34 @@ describe("readTerminalConfig", () => {
       fontFamily: "Fira Code",
       cursorBlink: false,
       scrollback: 5000,
+      gpuAcceleration: "auto",
     });
     // Should NOT have shell/cwd fields
     expect("shell" in config).toBe(false);
     expect("cwd" in config).toBe(false);
+  });
+
+  it("passes gpuAcceleration 'off' through to the webview config", () => {
+    __setConfigValues({ "portaterm.gpuAcceleration": "off" });
+    expect(readTerminalConfig().gpuAcceleration).toBe("off");
+  });
+
+  it("falls back to 'auto' for an unrecognised gpuAcceleration value", () => {
+    __setConfigValues({ "portaterm.gpuAcceleration": "on" });
+    expect(readTerminalConfig().gpuAcceleration).toBe("auto");
+  });
+
+  it("declares gpuAcceleration in the manifest with the choices it reads and 'auto' as the default", async () => {
+    // node:fs is mocked above for shell detection; the manifest needs the real one.
+    const realFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const manifestPath = new URL("../../package.json", import.meta.url);
+    const manifest = JSON.parse(realFs.readFileSync(manifestPath, "utf8")) as {
+      contributes: { configuration: { properties: Record<string, { enum?: string[]; default?: unknown }> } };
+    };
+    expect(manifest.contributes.configuration.properties["portaterm.gpuAcceleration"]).toMatchObject({
+      enum: ["auto", "off"],
+      default: "auto",
+    });
   });
 });
 

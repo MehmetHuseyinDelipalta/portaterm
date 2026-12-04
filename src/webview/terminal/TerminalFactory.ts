@@ -10,7 +10,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import type { HoverPreviewSettings, TerminalConfig } from "../../types/messages";
+import type { GpuAcceleration, HoverPreviewSettings, TerminalConfig } from "../../types/messages";
 import type { VaultSessionDetail } from "../../vault/types";
 import { type ClipboardProvider, createKeyEventHandler } from "../InputHandler";
 import { FilePathLinkProvider } from "../links/FilePathLinkProvider";
@@ -81,10 +81,14 @@ export interface TerminalFactoryDeps {
  * - `applyConfig()` — partial config update to all terminals
  * - `getActivePaneTerminal()` — active pane terminal lookup
  * - `webglFailed` — WebGL failure tracking (prevents retries)
+ * - `webglAddons` — live WebGL renderers, switched by `gpuAcceleration`
  */
 export class TerminalFactory {
   /** Whether WebGL initialization has failed — prevents retrying on subsequent terminals. */
   private webglFailed = false;
+
+  /** Live WebGL addons, so `gpuAcceleration` can switch renderers without recreating terminals. */
+  private readonly webglAddons = new WeakMap<Terminal, WebglAddon>();
 
   /** Monotonic counter for subagent-preview request-correlation ids. */
   private subagentReqSeq = 0;
@@ -139,32 +143,51 @@ export class TerminalFactory {
    */
   attachDeferredTerminal(instance: { terminal: Terminal; container: HTMLDivElement }): void {
     instance.terminal.open(instance.container);
-    this.loadWebgl(instance.terminal);
+    this.enableWebgl(instance.terminal, this.store.currentConfig.gpuAcceleration);
   }
 
   /**
-   * Load the WebGL renderer onto an opened terminal, unless WebGL already failed
-   * once in this webview. The canvas font fix goes first: on a Chromium that
-   * rejects a font with leading whitespace the addon's glyph atlas would draw
-   * every glyph at 10px (see `canvasFontFix.ts`).
+   * Load the WebGL renderer onto an opened terminal, unless the user turned GPU
+   * acceleration off, WebGL already failed once in this webview, or the terminal
+   * already has it. The canvas font fix goes first: on a Chromium that rejects a
+   * font with leading whitespace the addon's glyph atlas would draw every glyph
+   * at 10px (see `canvasFontFix.ts`).
    */
-  private loadWebgl(terminal: Terminal): void {
-    if (this.webglFailed) {
+  private enableWebgl(terminal: Terminal, gpuAcceleration: GpuAcceleration | undefined): void {
+    if (gpuAcceleration === "off" || this.webglFailed || this.webglAddons.has(terminal)) {
       return;
     }
     try {
       ensureCanvasFontLeadingWhitespaceFix(window);
       const webglAddon = new WebglAddon();
       webglAddon.onContextLoss(() => {
-        webglAddon.dispose();
         this.webglFailed = true;
-        console.warn("[Portaterm] WebGL context lost, falling back to canvas renderer");
+        console.warn("[Portaterm] WebGL context lost, falling back to the DOM renderer");
+        this.disableWebgl(terminal);
       });
       terminal.loadAddon(webglAddon);
+      this.webglAddons.set(terminal, webglAddon);
     } catch {
       this.webglFailed = true;
-      console.warn("[Portaterm] WebGL renderer failed, using canvas fallback for all future terminals");
+      console.warn("[Portaterm] WebGL renderer failed, using the DOM renderer for all future terminals");
     }
+  }
+
+  /**
+   * Dispose the terminal's WebGL renderer, if it has one. xterm reverts to its
+   * DOM renderer, which draws nothing until something marks rows dirty — so
+   * every row is repainted now instead of staying blank until the next output.
+   * Returns whether a renderer was removed.
+   */
+  private disableWebgl(terminal: Terminal): boolean {
+    const webglAddon = this.webglAddons.get(terminal);
+    if (!webglAddon) {
+      return false;
+    }
+    this.webglAddons.delete(terminal);
+    webglAddon.dispose();
+    terminal.refresh(0, terminal.rows - 1);
+    return true;
   }
 
   /**
@@ -465,7 +488,7 @@ export class TerminalFactory {
 
       // Try to enable WebGL renderer for better rendering on Retina displays.
       // Only meaningful AFTER open() — opening attaches the canvas.
-      this.loadWebgl(terminal);
+      this.enableWebgl(terminal, config.gpuAcceleration);
     }
 
     // Wire resize event -> send resize message to extension
@@ -596,6 +619,9 @@ export class TerminalFactory {
     if (config.fontFamily !== undefined) {
       this.store.currentConfig.fontFamily = config.fontFamily;
     }
+    if (config.gpuAcceleration !== undefined) {
+      this.store.currentConfig.gpuAcceleration = config.gpuAcceleration;
+    }
 
     const needsRefit = config.fontSize !== undefined || config.fontFamily !== undefined;
 
@@ -617,8 +643,22 @@ export class TerminalFactory {
         term.options.fontFamily = config.fontFamily || this.getFontFamily();
       }
 
-      // Refit after font changes (affects cell dimensions)
-      if (needsRefit) {
+      // Switch renderers in place. Only an opened terminal can take WebGL; a
+      // deferred one picks the setting up from currentConfig when attached.
+      // The two renderers measure cells differently, so a switch refits.
+      let rendererSwitched = false;
+      if (config.gpuAcceleration !== undefined && term.element) {
+        if (config.gpuAcceleration === "off") {
+          rendererSwitched = this.disableWebgl(term);
+        } else {
+          const hadWebgl = this.webglAddons.has(term);
+          this.enableWebgl(term, config.gpuAcceleration);
+          rendererSwitched = !hadWebgl && this.webglAddons.has(term);
+        }
+      }
+
+      // Refit after font or renderer changes (both affect cell dimensions)
+      if (needsRefit || rendererSwitched) {
         this.fitTerminal(instance);
       }
     }
