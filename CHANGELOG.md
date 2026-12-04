@@ -7,6 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.52.0] — 2026-12-04
+
+### Added
+
+- **`portaterm.gpuAcceleration` setting.** Set it to `off` to always use the DOM renderer when terminal text renders at the wrong size or spacing under WebGL. The default, `auto`, keeps WebGL. A change applies to open terminals without a reload.
+
+### Fixed
+
+- **Terminals repaint after a lost WebGL context.** The fallback renderer now redraws every visible row at once, instead of leaving the terminal blank until new output arrives.
+- **Terminal shortcuts recover from a missed IME composition end.** A composition left open — focus moved mid-composition, the view was hidden — no longer turns Shift+Enter, Cmd+←/→ and the other terminal shortcuts off until reload. It is dropped when the terminal loses focus, when the view is hidden, or after 30 seconds without input.
+- **An open dialog keeps keys and pastes out of the terminal.** While a dialog such as the worktree prompt or Continue in New Session is open, keys and pastes aimed at the terminal behind it no longer reach the shell, Ctrl+Tab no longer switches tabs, and Cmd+W closes nothing.
+- **Image pastes no longer cross terminals.** Image pastes from the side bar, panel and editor terminals now take turns on the OS clipboard, so two pastes close together cannot hand one terminal's AI CLI the other's image. A host-read image preview only ever lands on the pane that asked for it, and an image is not pasted if a dialog opened while it was being prepared.
+
 ## [0.51.0] — 2026-12-03
 
 ### Added

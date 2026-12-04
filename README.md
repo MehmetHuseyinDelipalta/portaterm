@@ -110,7 +110,7 @@ The built-in terminal is awkward to reposition and can't live in the sidebar. Po
 - **Tab colors and icons** — right-click a tab → **Change Tab Color…** or **Change Tab Icon…** (or run them from the Command Palette) to tell many tabs apart at a glance. The color follows your theme's terminal colors and shows as a stripe along the tab's top edge; the icon sits at the front of the tab. Both survive reloads and restarts.
 - **Broadcast input** — right-click a split pane → **Broadcast Input to All Panes** (or `Portaterm: Toggle Broadcast Input to All Panes`) and what you type reaches every pane of that tab at once. A red frame on each pane and a mark on the tab show it is on; it stops when you turn it off or the tab is back to one pane.
 - **Real terminal** — `node-pty` backed, full shell support, adaptive flow control.
-- **GPU rendering** — WebGL, smooth on Retina.
+- **GPU rendering** — WebGL, smooth on Retina; set `gpuAcceleration` to `off` for the DOM renderer if text renders at the wrong size or spacing.
 - **Theme aware** — follows your VS Code theme (dark / light / high contrast).
 - **Know which agent needs you** — a tab whose Claude Code or Cursor Agent is waiting on an approval shows a yellow status dot, and one waiting on an answer a purple one, and the Portaterm view icon counts those tabs in a badge whose tooltip names them. A turn that finished while you were looking elsewhere leaves a blue dot until you type into that terminal or click it or its tab; switching back to the window alone does not clear it. A `Portaterm` status bar entry counts every agent in the window — working, waiting, done — and clicking it (or **Portaterm: Go to Agent**) lists them, most urgent first, with **Open Portaterm** below; with no agent running it opens Portaterm directly, in the view you last opened — side bar or bottom panel, remembered across reloads — or the one `statusBar.openLocation` pins. Right-click the status bar to hide it. **Portaterm: Show Agent Attention State** dumps what the marks and badges were computed from, for one that looks wrong. Set `agentNotifications.enabled` for a notification, with a **Go to Tab** button, when the agent is out of sight.
 - **Find in the terminal** — `Cmd+F` / `Ctrl+F` highlights every match in the scrollback, with a match counter, previous/next, and match case, whole word and regular expression toggles.
@@ -151,6 +151,7 @@ Key settings under `portaterm.*` (see the Settings UI for the full list):
 | `fontSize` | `0` | `0` = inherit from VS Code. |
 | `fontFamily` | `""` | Empty = inherit from VS Code. |
 | `cursorBlink` | `true` | Cursor blink. |
+| `gpuAcceleration` | `auto` | `auto` renders with WebGL (DOM fallback if it fails); `off` always uses the DOM renderer. Applies to open terminals without a reload. |
 | `defaultCwd` | `""` | Empty = workspace root or `$HOME`. |
 | `clipboard.osc52Write` | `true` | Let programs in the terminal copy with OSC 52 — how zellij and tmux copy a mouse selection, and editors over SSH. Reading the clipboard is never allowed. |
 | `sessionRestore.enabled` | `true` | Restore terminal scrollback and metadata across VS Code restarts. |
