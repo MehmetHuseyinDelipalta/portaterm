@@ -117,21 +117,29 @@ export async function ensurePngBlob(blob: Blob): Promise<Blob> {
 /**
  * Ask the extension host to mirror a captured image to the OS clipboard and
  * signal the PTY for the active pane. The image is normalized to PNG first; the
- * host resolves the PTY trigger from the running CLI + platform.
+ * host resolves the PTY trigger from the running CLI + platform. Returns whether
+ * it was sent: `canSend` is asked once the image is encoded, right before.
  */
 export async function forwardImagePaste(
   blob: File,
   tabId: string,
   postMessage: (msg: PasteClipboardImageMessage) => void,
-): Promise<void> {
+  canSend: () => boolean = () => true,
+): Promise<boolean> {
   const png = await ensurePngBlob(blob);
   const data = await blobToBase64(png);
+  // Encoding is async: whatever happened meanwhile (a dialog opened) decides
+  // at the moment of sending, not at the moment of the paste.
+  if (!canSend()) {
+    return false;
+  }
   postMessage({
     type: "pasteClipboardImage",
     tabId,
     mimeType: png.type || "image/png",
     data,
   });
+  return true;
 }
 
 /** Dedup window so keydown async probe + paste handler don't double-fire. */

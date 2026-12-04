@@ -20,9 +20,8 @@ import type {
 import { isWorktreeMessage } from "../types/messages";
 import { createTrackedPathResolver, type ResolvedPathMemo } from "../utils/resolvedPathMemo";
 import { quotePathsForShell } from "../utils/shellEscape";
-import { agentKindForExecutable } from "../vault/registry";
 import type { VaultService } from "../vault/VaultService";
-import { handlePasteClipboardImage, handlePasteOsClipboardImage, readImageFromOsClipboard } from "./clipboardImageSync";
+import { dispatchClipboardImageMessage } from "./clipboardImageQueue";
 import { FileTreeHost } from "./fileTreeHost";
 import type { WatcherPool } from "./fsWatcherPool";
 import type { GitDecorationProvider } from "./gitDecorationProvider";
@@ -707,56 +706,14 @@ export class TerminalEditorProvider {
           break;
 
         case "pasteClipboardImage":
-          if (typeof message.tabId === "string" && typeof message.data === "string") {
-            const session = this.sessionManager.getSession(message.tabId);
-            const agentKind = session?.isAgentLaunch ? agentKindForExecutable(session.shell) : undefined;
-            void handlePasteClipboardImage(
-              {
-                tabId: message.tabId,
-                mimeType: typeof message.mimeType === "string" ? message.mimeType : "image/png",
-                data: message.data,
-              },
-              (tabId, data) => this.sessionManager.writeToSession(tabId, data),
-              { agentKind, platform: process.platform },
-            );
-          }
-          break;
-
         case "requestClipboardImagePreview":
-          if (typeof message.tabId === "string") {
-            const tabId = message.tabId;
-            void readImageFromOsClipboard().then((img) => {
-              this.safePostMessage({
-                type: "clipboardImagePreview",
-                tabId,
-                mimeType: img?.mimeType ?? "image/png",
-                data: img?.data ?? "",
-              });
-            });
-          }
-          break;
-
         case "pasteOsClipboardImage":
-          if (typeof message.tabId === "string") {
-            const tabId = message.tabId;
-            const session = this.sessionManager.getSession(tabId);
-            const agentKind = session?.isAgentLaunch ? agentKindForExecutable(session.shell) : undefined;
-            void handlePasteOsClipboardImage(tabId, (tid, data) => this.sessionManager.writeToSession(tid, data), {
-              agentKind,
-              platform: process.platform,
-            }).then((img) => {
-              if (img) {
-                this.safePostMessage({
-                  type: "clipboardImagePreview",
-                  tabId,
-                  mimeType: img.mimeType,
-                  data: img.data,
-                });
-              } else {
-                this.safePostMessage({ type: "osClipboardPasteMiss", tabId });
-              }
-            });
-          }
+          // One queue for every terminal webview: see clipboardImageQueue.ts.
+          dispatchClipboardImageMessage(message, {
+            getSession: (sessionId) => this.sessionManager.getSession(sessionId),
+            writeToSession: (sessionId, data) => this.sessionManager.writeToSession(sessionId, data),
+            post: (msg) => this.safePostMessage(msg),
+          });
           break;
 
         case "resize":

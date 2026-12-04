@@ -131,6 +131,29 @@ describe("forwardImagePaste", () => {
     expect(typeof msg.data).toBe("string");
     expect(msg.data.length).toBeGreaterThan(0);
   });
+
+  it("reports that it sent, and sends by default", async () => {
+    const postMessage = vi.fn();
+    const blob = new File([new Uint8Array([0x89, 0x50])], "shot.png", { type: "image/png" });
+    await expect(forwardImagePaste(blob, "pane-1", postMessage)).resolves.toBe(true);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks canSend once the image is encoded, and sends nothing when it says no", async () => {
+    const postMessage = vi.fn();
+    const blob = new File([new Uint8Array([0x89, 0x50])], "shot.png", { type: "image/png" });
+    let allowed = true;
+    const canSend = vi.fn(() => allowed);
+
+    const sending = forwardImagePaste(blob, "pane-1", postMessage, canSend);
+    // Something changes while the image is still being encoded…
+    expect(canSend).not.toHaveBeenCalled();
+    allowed = false;
+
+    await expect(sending).resolves.toBe(false);
+    expect(canSend).toHaveBeenCalledTimes(1);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
 });
 
 describe("ensurePngBlob", () => {

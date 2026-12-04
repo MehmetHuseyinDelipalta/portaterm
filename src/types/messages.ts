@@ -699,6 +699,8 @@ export interface RequestClipboardImagePreviewMessage {
   type: "requestClipboardImagePreview";
   /** Active pane session id — echoed back so the reply routes to the right store. */
   tabId: string;
+  /** Echoed back in the reply, which the webview accepts only for its newest request for this pane. */
+  requestId: string;
 }
 
 /**
@@ -711,6 +713,8 @@ export interface PasteOsClipboardImageMessage {
   type: "pasteOsClipboardImage";
   /** Active pane session id — echoed back so the reply routes to the right store. */
   tabId: string;
+  /** Echoed back in the reply, which the webview accepts only for its newest request for this pane. */
+  requestId: string;
 }
 
 /**
@@ -720,12 +724,16 @@ export interface PasteOsClipboardImageMessage {
 export interface OsClipboardPasteMissMessage {
   type: "osClipboardPasteMiss";
   tabId: string;
+  /** The `requestId` of the request this answers. */
+  requestId?: string;
 }
 
 /** Host → webview: OS clipboard image bytes for the preview cache (reply to the above). */
 export interface ClipboardImagePreviewMessage {
   type: "clipboardImagePreview";
   tabId: string;
+  /** The `requestId` of the request this answers. */
+  requestId?: string;
   mimeType: string;
   /** Base64-encoded image bytes read from the OS clipboard by the host; "" on miss. */
   data: string;

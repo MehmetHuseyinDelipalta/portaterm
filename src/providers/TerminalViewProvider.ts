@@ -25,11 +25,11 @@ import type { VaultRefreshHint } from "../vault/cacheTypes";
 import { MAX_CONTINUATION_INSTRUCTION } from "../vault/continuationLimits";
 import type { ContinuationTarget, LaunchMode } from "../vault/LaunchBuilder";
 import { resolveAssistantMessageRef } from "../vault/messageText";
-import { agentKindForExecutable, detectLaunchTargets } from "../vault/registry";
+import { detectLaunchTargets } from "../vault/registry";
 import type { VaultListResult, VaultSessionEntry } from "../vault/types";
 import type { CreateSessionOptions, VaultLauncher } from "../vault/VaultLauncher";
 import type { VaultService } from "../vault/VaultService";
-import { handlePasteClipboardImage, handlePasteOsClipboardImage, readImageFromOsClipboard } from "./clipboardImageSync";
+import { dispatchClipboardImageMessage } from "./clipboardImageQueue";
 import { FileTreeHost } from "./fileTreeHost";
 import type { WatcherPool } from "./fsWatcherPool";
 import type { GitDecorationProvider } from "./gitDecorationProvider";
@@ -1063,60 +1063,14 @@ export class TerminalViewProvider implements vscode.WebviewViewProvider {
           break;
 
         case "pasteClipboardImage":
-          if (typeof message.tabId === "string" && typeof message.data === "string") {
-            const session = this.sessionManager.getSession(message.tabId);
-            const agentKind = session?.isAgentLaunch ? agentKindForExecutable(session.shell) : undefined;
-            void handlePasteClipboardImage(
-              {
-                tabId: message.tabId,
-                mimeType: typeof message.mimeType === "string" ? message.mimeType : "image/png",
-                data: message.data,
-              },
-              (tabId, data) => this.sessionManager.writeToSession(tabId, data),
-              { agentKind, platform: process.platform },
-            );
-          }
-          break;
-
         case "requestClipboardImagePreview":
-          if (typeof message.tabId === "string") {
-            // No agent gate: the CLI may be launched by hand (session.shell is the
-            // plain shell, not the agent executable), so we can't detect "is an
-            // agent" host-side. Preview-only — the CLI already received the image
-            // natively (macOS Ctrl+V → \x16).
-            const tabId = message.tabId;
-            void readImageFromOsClipboard().then((img) => {
-              this.safePostMessage(webviewView.webview, {
-                type: "clipboardImagePreview",
-                tabId,
-                mimeType: img?.mimeType ?? "image/png",
-                data: img?.data ?? "",
-              });
-            });
-          }
-          break;
-
         case "pasteOsClipboardImage":
-          if (typeof message.tabId === "string") {
-            const tabId = message.tabId;
-            const session = this.sessionManager.getSession(tabId);
-            const agentKind = session?.isAgentLaunch ? agentKindForExecutable(session.shell) : undefined;
-            void handlePasteOsClipboardImage(tabId, (tid, data) => this.sessionManager.writeToSession(tid, data), {
-              agentKind,
-              platform: process.platform,
-            }).then((img) => {
-              if (img) {
-                this.safePostMessage(webviewView.webview, {
-                  type: "clipboardImagePreview",
-                  tabId,
-                  mimeType: img.mimeType,
-                  data: img.data,
-                });
-              } else {
-                this.safePostMessage(webviewView.webview, { type: "osClipboardPasteMiss", tabId });
-              }
-            });
-          }
+          // One queue for every terminal webview: see clipboardImageQueue.ts.
+          dispatchClipboardImageMessage(message, {
+            getSession: (sessionId) => this.sessionManager.getSession(sessionId),
+            writeToSession: (sessionId, data) => this.sessionManager.writeToSession(sessionId, data),
+            post: (msg) => this.safePostMessage(webviewView.webview, msg),
+          });
           break;
 
         case "resize":

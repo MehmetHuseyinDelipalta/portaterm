@@ -23,6 +23,7 @@ import type {
 } from "../types/messages";
 import { SETI_FONT_CSS } from "../vendor/seti/setiFontCss";
 import { applyBroadcastCommand, BroadcastInput } from "./broadcastInput";
+import { ClipboardImageRequests } from "./clipboardImageRequests";
 import { DragDropHandler } from "./DragDropHandler";
 import { isEditableTarget } from "./editableTarget";
 import { mountEmptyScopeRegion } from "./emptyScopeRegion";
@@ -137,6 +138,8 @@ const vscode = acquireVsCodeApi();
 const store = new WebviewStateStore(vscode);
 const themeManager = new ThemeManager("sidebar");
 const compositionTracker = new TerminalCompositionTracker();
+/** Host clipboard-image replies, matched to the pane request that asked. */
+const clipboardImageRequests = new ClipboardImageRequests();
 /**
  * Pane title + waiting evidence for the extension host's window-wide presence
  * view. Ungated by which body this surface is showing: presence is window
@@ -1170,8 +1173,10 @@ const routeMessage = createMessageRouter({
     factory.fillSubagentPreview(msg.requestId, msg.detail, msg.error, msg.entryId);
   },
   onClipboardImagePreview(msg) {
-    // Host-read fallback: cache bytes the webview Clipboard API couldn't see.
-    if (!msg.data) {
+    // Host-read fallback: cache bytes the webview Clipboard API couldn't see —
+    // but only the answer to this pane's newest request, and not under a
+    // dialog that opened while the host was reading.
+    if (!clipboardImageRequests.settle(msg.tabId, msg.requestId) || hasOpenModal() || !msg.data) {
       return;
     }
     const blob = base64ToBlob(msg.data, msg.mimeType);
@@ -1181,9 +1186,10 @@ const routeMessage = createMessageRouter({
     const file = new File([blob], "clipboard.png", { type: blob.type || "image/png" });
     factory.getPastedImageStore(msg.tabId)?.add(file);
   },
-  onOsClipboardPasteMiss(_msg) {
+  onOsClipboardPasteMiss(msg) {
     // Empty-paste host probe found no image. Text paste never reaches here
-    // (it stays on the native paste path); nothing to restore.
+    // (it stays on the native paste path); nothing to restore but the request.
+    clipboardImageRequests.settle(msg.tabId, msg.requestId);
   },
   onWorktreeTreeResponse(msg) {
     if (msg.tree) {
@@ -1824,16 +1830,32 @@ function bootstrap(): void {
   // `forward` false = cache the blob for hover preview only, without asking the
   // host to sync the OS clipboard + emit a PTY trigger. Used for macOS Ctrl+V,
   // where xterm already delivers \x16 natively — forwarding would double-paste.
+  //
+  // A forwarded image joins the pane's preview cache only once it is sent, so
+  // the cache never holds an image the CLI was not given (a dialog opened
+  // while it was being encoded, and the paste was dropped).
   const handleImagePasteBlob = (blob: File, targetId: string, forward = true): void => {
     if (blob.size > MAX_PASTE_IMAGE_BYTES) {
       console.warn(`[Portaterm] pasted image (${blob.size} bytes) exceeds the size cap — skipped`);
       return;
     }
-    factory.getPastedImageStore(targetId)?.add(blob);
     imagePasteDeduper.markHandled();
-    if (forward) {
-      void forwardImagePaste(blob, targetId, (msg) => vscode.postMessage(msg));
+    // This paste is the pane's newest: a host reply to an older request is not.
+    clipboardImageRequests.supersede(targetId);
+    if (!forward) {
+      factory.getPastedImageStore(targetId)?.add(blob);
+      return;
     }
+    void forwardImagePaste(
+      blob,
+      targetId,
+      (msg) => vscode.postMessage(msg),
+      () => !hasOpenModal(),
+    ).then((sent) => {
+      if (sent) {
+        factory.getPastedImageStore(targetId)?.add(blob);
+      }
+    });
   };
 
   document.addEventListener(
@@ -1859,6 +1881,8 @@ function bootstrap(): void {
       if (!targetId) {
         return;
       }
+      // A new paste in this pane: a host reply still due for an older one is stale.
+      clipboardImageRequests.supersede(targetId);
       // Fallback when no `paste` event fires (image clipboards, or macOS Ctrl+V).
       // Trailing-debounced so a burst of Ctrl+V collapses to one clipboard read.
       if (pasteProbeTimer !== undefined) {
@@ -1881,7 +1905,11 @@ function bootstrap(): void {
           // via \x16). Do NOT pasteOsClipboardImage from keydown — that would
           // race with native text paste when the clipboard holds text.
           if (nativeDelivers) {
-            vscode.postMessage({ type: "requestClipboardImagePreview", tabId: targetId });
+            vscode.postMessage({
+              type: "requestClipboardImagePreview",
+              tabId: targetId,
+              requestId: clipboardImageRequests.request(targetId),
+            });
           }
         });
       }, PASTE_PROBE_DEBOUNCE_MS);
@@ -1947,7 +1975,11 @@ function bootstrap(): void {
         e.preventDefault();
         e.stopPropagation();
         imagePasteDeduper.markHandled();
-        vscode.postMessage({ type: "pasteOsClipboardImage", tabId: targetId });
+        vscode.postMessage({
+          type: "pasteOsClipboardImage",
+          tabId: targetId,
+          requestId: clipboardImageRequests.request(targetId),
+        });
       }
     },
     true,
