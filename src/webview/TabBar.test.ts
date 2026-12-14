@@ -7,7 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBranch, createLeaf } from "./SplitModel";
 import {
+  AGENT_MENU_BELOW_WIDTH,
   buildTabBarData,
+  chooseAgentLauncherMode,
   chooseScopeDensity,
   countTabsPastRightEdge,
   handleTabKeyboardShortcut,
@@ -1545,5 +1547,214 @@ describe("tab color and icon", () => {
     const tab = buildTabBarData(store).tabs.get("a");
     expect(tab?.tabColor).toBe("yellow");
     expect(tab?.tabIcon).toBe("code");
+  });
+});
+
+describe("agent launchers beside +", () => {
+  const launchersOf = (bar: HTMLElement) => bar.querySelector<HTMLElement>(":scope > .tab-agent-launchers");
+  const startButtons = (bar: HTMLElement) => [...bar.querySelectorAll<HTMLButtonElement>(".tab-agent-start")];
+  const menuButton = (bar: HTMLElement) => bar.querySelector<HTMLButtonElement>(".tab-agent-menu");
+  const openMenu = () => document.querySelector<HTMLElement>("body > .vault-context-menu");
+
+  function withLaunchers(agents: readonly string[], onStart = vi.fn()) {
+    const deps = createMockDeps({ agentLaunchers: { agents, onStart } });
+    return { deps, onStart };
+  }
+
+  /** A bar `width` px wide, and the ResizeObserver callback it registered. */
+  function observedBar(width: () => number): { resize: () => void } {
+    let callback: (() => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          callback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.id === "tab-bar" ? width() : 0;
+    });
+    return { resize: () => callback?.() };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("draws nothing when no launcher is given, or none is startable", () => {
+    const plain = createMockDeps();
+    renderTabBar(plain);
+    expect(launchersOf(plain.tabBarEl)).toBeNull();
+    const empty = withLaunchers([]).deps;
+    renderTabBar(empty);
+    expect(launchersOf(empty.tabBarEl)).toBeNull();
+  });
+
+  it("draws one labelled button per agent, in the order given, right after +", () => {
+    const { deps } = withLaunchers(["codex", "claude"]);
+    renderTabBar(deps);
+    const group = launchersOf(deps.tabBarEl);
+    expect(group?.previousElementSibling?.classList.contains("tab-add")).toBe(true);
+    expect(group?.getAttribute("role")).toBe("group");
+    expect(group?.getAttribute("aria-label")).toBe("Start an agent");
+    const buttons = startButtons(deps.tabBarEl);
+    expect(buttons.map((b) => b.dataset.agent)).toEqual(["codex", "claude"]);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["New Codex session", "New Claude Code session"]);
+    expect(buttons.map((b) => b.title)).toEqual(["New Codex session", "New Claude Code session"]);
+    expect(buttons.map((b) => b.type)).toEqual(["button", "button"]);
+    expect(buttons[0]?.classList.contains("tab-agent-start--codex")).toBe(true);
+    expect(buttons[1]?.classList.contains("tab-agent-start--claude")).toBe(true);
+    expect(buttons[1]?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("skips an id with no known icon, and draws nothing when that leaves none", () => {
+    const { deps } = withLaunchers(["claude", "<img src=x>"]);
+    renderTabBar(deps);
+    expect(startButtons(deps.tabBarEl).map((b) => b.dataset.agent)).toEqual(["claude"]);
+    const unknownOnly = withLaunchers(["mystery"]).deps;
+    renderTabBar(unknownOnly);
+    expect(launchersOf(unknownOnly.tabBarEl)).toBeNull();
+  });
+
+  it("starts the clicked agent, through this render's handler rather than the first one's", () => {
+    const { deps, onStart } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    const [claude] = startButtons(deps.tabBarEl);
+    claude?.click();
+    expect(onStart).toHaveBeenCalledWith("claude");
+    const next = vi.fn();
+    renderTabBar({ ...deps, agentLaunchers: { agents: ["claude", "codex"], onStart: next } });
+    // Same node kept: nothing about the agent set changed.
+    expect(startButtons(deps.tabBarEl)[0]).toBe(claude);
+    startButtons(deps.tabBarEl)[1]?.click();
+    expect(next).toHaveBeenCalledWith("codex");
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("redraws the buttons when the agent set changes, and removes the group when it empties", () => {
+    const { deps, onStart } = withLaunchers(["claude"]);
+    renderTabBar(deps);
+    renderTabBar({ ...deps, agentLaunchers: { agents: ["claude", "opencode"], onStart } });
+    expect(startButtons(deps.tabBarEl).map((b) => b.dataset.agent)).toEqual(["claude", "opencode"]);
+    renderTabBar({ ...deps, agentLaunchers: { agents: [], onStart } });
+    expect(launchersOf(deps.tabBarEl)).toBeNull();
+    renderTabBar({ ...deps, agentLaunchers: undefined });
+    expect(launchersOf(deps.tabBarEl)).toBeNull();
+  });
+
+  it("keeps + then the launchers ahead of the scope chip", () => {
+    const { deps } = withLaunchers(["claude"]);
+    renderTabBar({ ...deps, scope: { worktreeId: "/wt/a", label: "feat" } });
+    const kinds = [...deps.tabBarEl.children].map((el) => el.className.split(" ")[0]);
+    expect(kinds).toEqual(["tab-add", "tab-agent-launchers", "tab-scope"]);
+  });
+
+  it("folds two or more agents into a menu below the width threshold, never just one", () => {
+    expect(chooseAgentLauncherMode(AGENT_MENU_BELOW_WIDTH - 1, 2)).toBe("menu");
+    expect(chooseAgentLauncherMode(AGENT_MENU_BELOW_WIDTH, 2)).toBe("icons");
+    expect(chooseAgentLauncherMode(AGENT_MENU_BELOW_WIDTH - 1, 1)).toBe("icons");
+    // No layout is not a narrow bar.
+    expect(chooseAgentLauncherMode(0, 4)).toBe("icons");
+  });
+
+  it("marks the mode on render, and re-decides it when the bar is resized", () => {
+    let width = 200;
+    const { resize } = observedBar(() => width);
+    const { deps } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    expect(launchersOf(deps.tabBarEl)?.dataset.mode).toBe("menu");
+    width = 800;
+    resize();
+    expect(launchersOf(deps.tabBarEl)?.dataset.mode).toBe("icons");
+  });
+
+  it("opens a menu of the agents under the ▾ button, and starts the one picked", () => {
+    observedBar(() => 200);
+    const { deps, onStart } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    const menuBtn = menuButton(deps.tabBarEl);
+    expect(menuBtn?.getAttribute("aria-haspopup")).toBe("menu");
+    expect(menuBtn?.getAttribute("aria-label")).toBe("Start an agent");
+    vi.spyOn(menuBtn as HTMLElement, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 120, y: 0, width: 24, height: 30 }),
+    );
+    menuBtn?.click();
+    const menu = openMenu();
+    const items = [...(menu?.querySelectorAll("button") ?? [])];
+    expect(items.map((b) => b.textContent)).toEqual(["New Claude Code session", "New Codex session"]);
+    expect(items.every((b) => b.querySelector("svg") !== null)).toBe(true);
+    // Anchored at the button's bottom-left, so a keyboard click lands it there too.
+    expect(menu?.style.left).toBe("120px");
+    expect(menu?.style.top).toBe("30px");
+    menu?.querySelectorAll<HTMLButtonElement>("button")[1]?.click();
+    expect(onStart).toHaveBeenCalledWith("codex");
+    expect(openMenu()).toBeNull();
+  });
+
+  it("closes the menu on a second press of ▾ instead of reopening it", () => {
+    observedBar(() => 200);
+    const { deps } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    const menuBtn = menuButton(deps.tabBarEl) as HTMLButtonElement;
+    menuBtn.click();
+    expect(openMenu()).not.toBeNull();
+    // A real press: mousedown (which the menu's outside-press listener also
+    // hears) and then the click.
+    menuBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    menuBtn.click();
+    expect(openMenu()).toBeNull();
+    // And the press after that opens it again: the flag does not linger.
+    menuBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    menuBtn.click();
+    expect(openMenu()).not.toBeNull();
+  });
+
+  it("does not let a press that never became a click swallow the next one", () => {
+    observedBar(() => 200);
+    const { deps } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    const menuBtn = menuButton(deps.tabBarEl) as HTMLButtonElement;
+    menuBtn.click();
+    // Pressed while open, released elsewhere: the menu closes, no click lands.
+    menuBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(openMenu()).toBeNull();
+    // The next press starts closed and must open it.
+    menuBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    menuBtn.click();
+    expect(openMenu()).not.toBeNull();
+  });
+
+  it("closes an open menu when the bar widens out of menu mode", () => {
+    let width = 200;
+    const { resize } = observedBar(() => width);
+    const { deps } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    menuButton(deps.tabBarEl)?.click();
+    expect(openMenu()).not.toBeNull();
+    // A resize that keeps the mode leaves it open.
+    resize();
+    expect(openMenu()).not.toBeNull();
+    width = 800;
+    resize();
+    expect(openMenu()).toBeNull();
+  });
+
+  it("closes an open menu when the agent set changes or empties", () => {
+    observedBar(() => 200);
+    const { deps, onStart } = withLaunchers(["claude", "codex"]);
+    renderTabBar(deps);
+    menuButton(deps.tabBarEl)?.click();
+    // Re-rendering the same set keeps it open.
+    renderTabBar(deps);
+    expect(openMenu()).not.toBeNull();
+    renderTabBar({ ...deps, agentLaunchers: { agents: ["claude", "opencode"], onStart } });
+    expect(openMenu()).toBeNull();
+    menuButton(deps.tabBarEl)?.click();
+    expect(openMenu()).not.toBeNull();
+    renderTabBar({ ...deps, agentLaunchers: { agents: [], onStart } });
+    expect(openMenu()).toBeNull();
   });
 });

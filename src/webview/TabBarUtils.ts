@@ -6,9 +6,11 @@
 import { tabColorCss, toTabColor } from "../shared/tabAppearance";
 import { stripDecorations } from "../shared/titleDecorations";
 import { getAllSessionIds, type SplitNode } from "./SplitModel";
+import { ContextMenuShell } from "./shared/contextMenuShell";
 import { type PaneAgentAttention, strongestAttention, type TerminalInstance } from "./state/WebviewStateStore";
 import { tabIconSvg } from "./tabIcons";
 import { attachTooltip } from "./ui/Tooltip";
+import { getAgentIcon } from "./vault/agentIcons";
 import { ICON_BRANCH } from "./worktree/worktreeIcons";
 
 /** Minimal terminal info needed for tab bar rendering. */
@@ -63,11 +65,160 @@ function observeScopeDensity(tabBarEl: HTMLElement): void {
     return;
   }
   const observer = new ResizeObserver(() => {
+    syncAgentLauncherMode(tabBarEl);
     syncScopeDensity(tabBarEl);
     syncTabOverflow(tabBarEl);
   });
   observer.observe(tabBarEl);
   scopeResizeObservers.set(tabBarEl, observer);
+}
+
+// ─── Agent launchers: start a fresh agent session beside "+" ───
+
+/**
+ * Below this bar width, two or more launchers fold into one `▾` menu. A lone
+ * launcher never folds: the menu button would take the same room and cost a
+ * second click.
+ */
+export const AGENT_MENU_BELOW_WIDTH = 360;
+
+export type AgentLauncherMode = "icons" | "menu";
+
+export function chooseAgentLauncherMode(barWidth: number, agentCount: number): AgentLauncherMode {
+  // No layout (JSDOM, a hidden view) is not a narrow bar: icons are the honest
+  // fallback, and the ResizeObserver re-decides once a real width exists.
+  if (agentCount < 2 || barWidth <= 0) {
+    return "icons";
+  }
+  return barWidth < AGENT_MENU_BELOW_WIDTH ? "menu" : "icons";
+}
+
+/** The one menu per bar the `▾` opens; kept so a re-render can close it. */
+const agentLauncherMenus = new WeakMap<HTMLElement, ContextMenuShell>();
+/** `▾` buttons pressed while their menu was showing — see `openAgentLauncherMenu`. */
+const menuOpenAtPress = new WeakSet<HTMLElement>();
+
+const CHEVRON_DOWN_ICON =
+  '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.25 8 10.25 12 6.25"/></svg>';
+
+function agentLaunchLabel(agentId: string): string {
+  return `New ${getAgentIcon(agentId)?.displayName ?? agentId} session`;
+}
+
+function syncAgentLauncherMode(tabBarEl: HTMLElement): void {
+  const group = tabBarEl.querySelector<HTMLElement>(":scope > .tab-agent-launchers");
+  if (!group) {
+    return;
+  }
+  const count = group.querySelectorAll(".tab-agent-start").length;
+  const mode = chooseAgentLauncherMode(tabBarEl.clientWidth, count);
+  if (group.dataset.mode !== mode) {
+    group.dataset.mode = mode;
+    // A menu opened in the other mode belongs to a button that just hid.
+    agentLauncherMenus.get(tabBarEl)?.close();
+  }
+}
+
+function openAgentLauncherMenu(
+  tabBarEl: HTMLElement,
+  menuBtn: HTMLButtonElement,
+  agents: readonly string[],
+  onStart: (agentId: string) => void,
+): void {
+  // A press on `▾` while its menu is open is a request to close it. The menu's
+  // own outside-press listener has already closed it by the time this click
+  // lands, so the press records what was showing and the click honours that.
+  if (menuOpenAtPress.delete(menuBtn)) {
+    return;
+  }
+  let menu = agentLauncherMenus.get(tabBarEl);
+  if (!menu) {
+    menu = new ContextMenuShell(document.body);
+    agentLauncherMenus.set(tabBarEl, menu);
+  }
+  // Anchored under the button rather than at the pointer: Enter and Space
+  // click it too, and a keyboard click carries no pointer position.
+  const rect = menuBtn.getBoundingClientRect();
+  const anchor = new MouseEvent("click", { clientX: rect.left, clientY: rect.bottom });
+  menu.open(
+    agents.map((agentId) => ({
+      label: agentLaunchLabel(agentId),
+      icon: getAgentIcon(agentId)?.svg ?? "",
+      act: () => onStart(agentId),
+    })),
+    anchor,
+    menuBtn,
+  );
+}
+
+/**
+ * Draw one launcher per agent this surface can start, or return none when there
+ * is none — the caller then places no group, and its sweep of unplaced children
+ * removes an old one. Absent rather than hidden when unused, like the overflow
+ * mark, so a surface with no agent installed keeps exactly the bar it had.
+ */
+function syncAgentLaunchers(tabBarEl: HTMLElement, launchers: AgentLaunchers | undefined): HTMLElement | undefined {
+  let group = tabBarEl.querySelector<HTMLDivElement>(":scope > .tab-agent-launchers") ?? undefined;
+  // Only agents with a known icon: the id reaches a class name and the markup
+  // comes from the closed icon map, never from the id itself.
+  const agents = (launchers?.agents ?? []).filter((agentId) => getAgentIcon(agentId) !== undefined);
+  if (!launchers || agents.length === 0) {
+    agentLauncherMenus.get(tabBarEl)?.close();
+    return undefined;
+  }
+  if (!group) {
+    group = document.createElement("div");
+    group.className = "tab-agent-launchers";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Start an agent");
+  }
+  const signature = agents.join("\n");
+  if (group.dataset.agents !== signature) {
+    agentLauncherMenus.get(tabBarEl)?.close();
+    const buttons = agents.map((agentId) => {
+      const icon = getAgentIcon(agentId);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `tab-agent-start tab-agent-start--${icon?.accent ?? ""}`;
+      btn.dataset.agent = agentId;
+      btn.innerHTML = icon?.svg ?? "";
+      const label = agentLaunchLabel(agentId);
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      return btn;
+    });
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "tab-agent-menu";
+    menuBtn.innerHTML = CHEVRON_DOWN_ICON;
+    menuBtn.title = "Start an agent";
+    menuBtn.setAttribute("aria-label", "Start an agent");
+    menuBtn.setAttribute("aria-haspopup", "menu");
+    group.replaceChildren(...buttons, menuBtn);
+    group.dataset.agents = signature;
+  }
+  // Rebound every render: the handler closes over this render's target, which
+  // moves with the scope and the active tab while the buttons stay put.
+  const { onStart } = launchers;
+  for (const btn of Array.from(group.querySelectorAll<HTMLButtonElement>(".tab-agent-start"))) {
+    const agentId = btn.dataset.agent ?? "";
+    btn.onclick = () => onStart(agentId);
+  }
+  const menuBtn = group.querySelector<HTMLButtonElement>(".tab-agent-menu");
+  if (menuBtn) {
+    menuBtn.onmousedown = () => {
+      // Set or cleared on every press, so a press that never became a click
+      // cannot swallow the next one.
+      if (agentLauncherMenus.get(tabBarEl)?.isOpen()) {
+        menuOpenAtPress.add(menuBtn);
+      } else {
+        menuOpenAtPress.delete(menuBtn);
+      }
+    };
+    menuBtn.onclick = () => openAgentLauncherMenu(tabBarEl, menuBtn, agents, onStart);
+  }
+  return group;
 }
 
 // ─── Overflow: keep the active tab on screen, count what is past the edge ───
@@ -545,6 +696,13 @@ function attachTabDragHandlers(tab: HTMLElement): void {
   });
 }
 
+/** One-click launchers for a fresh agent session, drawn beside "+". */
+export interface AgentLaunchers {
+  /** Agent ids this surface can start where "+" would open, in display order. */
+  agents: readonly string[];
+  onStart: (agentId: string) => void;
+}
+
 /** Dependencies for renderTabBar — injected for testability. */
 export interface RenderTabBarDeps {
   tabBarEl: HTMLElement;
@@ -554,6 +712,11 @@ export interface RenderTabBarDeps {
   onTabClose: (tabId: string) => void;
   /** Create in the scoped worktree when one is selected; otherwise use defaults. */
   onAddClick: (worktreeId?: string) => void;
+  /**
+   * Agents a click beside "+" starts. Absent or empty draws no launcher — a
+   * surface that cannot start one offers nothing rather than a dead button.
+   */
+  agentLaunchers?: AgentLaunchers;
   /**
    * Double-click on a tab triggers inline rename. Receives the tab id and the
    * tab element so the caller can spawn an overlay anchored to it.
@@ -638,7 +801,7 @@ function tabStatus(instance: TabInfo): { status: TabStatus; reason: string } {
  *
  * - Reconciles tab elements by ID so in-flight pointer events survive updates
  * - Updates tab name, status, active state, and close button in place
- * - Appends "+" add button
+ * - Appends "+" add button, then a launcher per startable agent
  * - Always shows the tab bar, whatever the tab count or scope
  */
 export function renderTabBar(deps: RenderTabBarDeps): void {
@@ -649,6 +812,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
     onTabClick,
     onTabClose,
     onAddClick,
+    agentLaunchers,
     onTabRename,
     onTabReorder,
     onAfterRender,
@@ -911,6 +1075,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
     addBtn.setAttribute("aria-label", "Create terminal tab");
   }
   addBtn.onclick = () => onAddClick(scope?.worktreeId);
+  const launchersEl = syncAgentLaunchers(tabBarEl, agentLaunchers);
 
   // Preserve nodes that are already in the right position. Avoiding even a
   // same-parent remove/reinsert is what keeps pointerdown/up targeting stable.
@@ -925,6 +1090,12 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
     tabBarEl.insertBefore(addBtn, cursor);
   }
   cursor = addBtn.nextElementSibling;
+  if (launchersEl) {
+    if (launchersEl !== cursor) {
+      tabBarEl.insertBefore(launchersEl, cursor);
+    }
+    cursor = launchersEl.nextElementSibling;
+  }
   // Kept across renders (created and dropped by syncTabOverflow), so PTY-driven
   // re-renders do not flicker it.
   const overflow = tabBarEl.querySelector<HTMLElement>(":scope > .tab-overflow");
@@ -950,6 +1121,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
   // "+" button and the rename/close affordances, exactly as a scoped surface does.
   // Upstream hid the bar below two tabs on unscoped surfaces.
   tabBarEl.classList.add("visible");
+  syncAgentLauncherMode(tabBarEl);
   syncScopeDensity(tabBarEl);
   observeScopeDensity(tabBarEl);
   syncTabOverflow(tabBarEl);

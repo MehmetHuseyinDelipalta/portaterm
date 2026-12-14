@@ -423,6 +423,52 @@ export function getTerminalHtml(
       background: var(--vscode-toolbar-hoverBackground, rgba(255,255,255,0.1));
       color: var(--vscode-tab-activeForeground, #fff);
     }
+    /* One-click agent launchers beside "+". Muted until pointed at, then the
+       agent's own accent — the same values as the vault's agent badges
+       (vaultPanel.css), so an agent reads as one colour everywhere. */
+    .tab-agent-launchers {
+      display: flex;
+      align-items: center;
+      height: 100%;
+      flex-shrink: 0;
+    }
+    .tab-agent-start,
+    .tab-agent-menu {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 100%;
+      padding: 0;
+      border: none;
+      cursor: pointer;
+      background: transparent;
+      color: var(--vscode-tab-inactiveForeground, #999);
+      opacity: 0.75;
+      flex-shrink: 0;
+    }
+    .tab-agent-start svg {
+      width: 13px;
+      height: 13px;
+    }
+    .tab-agent-start:hover,
+    .tab-agent-start:focus-visible,
+    .tab-agent-menu:hover,
+    .tab-agent-menu:focus-visible,
+    .tab-agent-menu.is-context-open {
+      opacity: 1;
+      background: var(--vscode-toolbar-hoverBackground, rgba(255,255,255,0.1));
+      color: var(--_agent-accent, var(--vscode-tab-activeForeground, #fff));
+      outline: none;
+    }
+    .tab-agent-start--claude { --_agent-accent: oklch(0.72 0.12 45); }
+    .tab-agent-start--codex { --_agent-accent: oklch(0.74 0.09 165); }
+    .tab-agent-start--opencode { --_agent-accent: oklch(0.74 0.1 285); }
+    .tab-agent-start--cursor { --_agent-accent: oklch(0.72 0.11 230); }
+    .tab-agent-launchers[data-mode="menu"] .tab-agent-start,
+    .tab-agent-launchers:not([data-mode="menu"]) .tab-agent-menu {
+      display: none;
+    }
     /* Tabs past the right edge. Pinned beside the scope chip (or the edge) and
        muted like an inactive tab: a count to glance at, not an alert — unless a
        hidden tab is waiting, which borrows the waiting tab's colour. */

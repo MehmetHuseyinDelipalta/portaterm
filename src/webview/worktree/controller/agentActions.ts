@@ -133,6 +133,42 @@ function launchOfferFor(deps: AgentActionsDeps, state: AgentState, worktreeId: s
   };
 }
 
+/**
+ * The agents the tab bar may quick-launch into one worktree: the host's own
+ * start answer, offered only while the tree holds that worktree. Empty is the
+ * answer for "no offer yet" as much as for "nothing installed" — either way a
+ * button would post a launch the host refuses.
+ */
+function quickLaunchAgentsFor(deps: AgentActionsDeps, state: AgentState, worktreeId: string): string[] {
+  if (deps.infoOf(worktreeId) === undefined) {
+    return [];
+  }
+  return state.launchAgents.map((agent) => agent.id);
+}
+
+/**
+ * Start `agentId` in `worktreeId` straight from the tab bar, under the agent's
+ * own default posture and with no prompt.
+ *
+ * The same request the launch dialog submits, quoting the offer and the
+ * registration current at the click: a one-click launch has no dialog to have
+ * been rendered against, so the click IS the moment the choice was made, and
+ * the host still refuses one that no longer matches what it published.
+ */
+function quickLaunch(deps: AgentActionsDeps, state: AgentState, worktreeId: string, agentId: string): void {
+  if (!quickLaunchAgentsFor(deps, state, worktreeId).includes(agentId)) {
+    return;
+  }
+  const generation = deps.generationOf(worktreeId);
+  deps.postMessage({
+    type: "worktreeLaunchAgent",
+    worktreeId,
+    agent: agentId,
+    ...(state.launchOfferId === undefined ? {} : { offerId: state.launchOfferId }),
+    ...(generation === undefined ? {} : { generation }),
+  });
+}
+
 /** Capture what an agent row's menu is being built against. */
 function captureMenuTarget(deps: AgentActionsDeps, state: AgentState, row: WorktreeAgentRow): void {
   const worktreeId = worktreeIdOf(deps, row);
@@ -319,6 +355,10 @@ export interface AgentActions {
   clearFrozenLaunch(): void;
   openLaunchFor(info: WorktreeInfo): void;
   launchOfferFor(worktreeId: string): (() => void) | undefined;
+  /** Agents the tab bar may start in `worktreeId` with one click. */
+  quickLaunchAgentsFor(worktreeId: string): string[];
+  /** Start `agentId` in `worktreeId` under its default posture. */
+  quickLaunch(worktreeId: string, agentId: string): void;
   captureMenuTarget(row: WorktreeAgentRow): void;
   resumeHere(row: WorktreeAgentRow): void;
   emitAttribution(): void;
@@ -353,6 +393,10 @@ export function createAgentActions(deps: AgentActionsDeps): AgentActions {
       openLaunchFor(deps, state, info);
     },
     launchOfferFor: (worktreeId) => launchOfferFor(deps, state, worktreeId),
+    quickLaunchAgentsFor: (worktreeId) => quickLaunchAgentsFor(deps, state, worktreeId),
+    quickLaunch: (worktreeId, agentId) => {
+      quickLaunch(deps, state, worktreeId, agentId);
+    },
     captureMenuTarget: (row) => {
       captureMenuTarget(deps, state, row);
     },

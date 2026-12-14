@@ -1452,6 +1452,77 @@ describe("the launch entry paths WT-005.3 supplies", () => {
   });
 });
 
+describe("the tab bar's one-click launch into a worktree", () => {
+  const TWO_STARTABLE: VaultLaunchTargetsMessage = {
+    type: "vaultLaunchTargets",
+    capability: "start",
+    offerId: "offer-7",
+    targets: [
+      { agent: "claude", displayName: "Claude Code", canSeedPrompt: true, permissionChoices: [] },
+      { agent: "codex", displayName: "Codex", canSeedPrompt: true, permissionChoices: [] },
+    ],
+  };
+  const stamped = (generation: number): WorktreeTreeResponseMessage => {
+    const base = response();
+    return { ...base, tree: { ...base.tree, repos: base.tree.repos.map((r) => ({ ...r, generation })) } };
+  };
+  const launches = (h: Harness) => h.posts.filter((m) => m.type === "worktreeLaunchAgent");
+
+  it("offers the host's start answer, in its order, for a worktree the tree carries", () => {
+    const h = mount();
+    h.controller.handleTreeResponse(response());
+    expect(h.controller.quickLaunchAgentsFor(firstWorktree().id)).toEqual([]);
+    h.controller.handleLaunchTargets(TWO_STARTABLE);
+    expect(h.controller.quickLaunchAgentsFor(firstWorktree().id)).toEqual(["claude", "codex"]);
+    h.controller.handleLaunchTargets({ ...TWO_STARTABLE, targets: [] });
+    expect(h.controller.quickLaunchAgentsFor(firstWorktree().id)).toEqual([]);
+  });
+
+  it("offers nothing for a worktree the tree does not carry", () => {
+    const h = mount();
+    h.controller.handleTreeResponse(response());
+    h.controller.handleLaunchTargets(TWO_STARTABLE);
+    expect(h.controller.quickLaunchAgentsFor("/wt/not-in-the-tree")).toEqual([]);
+  });
+
+  it("posts the dialog's request with no posture and no prompt, quoting the offer and registration at the click", () => {
+    const h = mount();
+    h.controller.handleTreeResponse(stamped(4));
+    h.controller.handleLaunchTargets(TWO_STARTABLE);
+    h.controller.quickLaunch(firstWorktree().id, "codex");
+    expect(launches(h)).toEqual([
+      {
+        type: "worktreeLaunchAgent",
+        worktreeId: firstWorktree().id,
+        agent: "codex",
+        offerId: "offer-7",
+        generation: 4,
+      },
+    ]);
+  });
+
+  it("omits an offer or a registration the panel never received, so the host refuses rather than guesses", () => {
+    const h = mount();
+    h.controller.handleTreeResponse(response());
+    const { offerId: _offerId, ...unquoted } = TWO_STARTABLE;
+    h.controller.handleLaunchTargets(unquoted);
+    h.controller.quickLaunch(firstWorktree().id, "claude");
+    // Strict: a key present as `undefined` is a quoted value to the host, not an absent one.
+    expect(launches(h)).toStrictEqual([
+      { type: "worktreeLaunchAgent", worktreeId: firstWorktree().id, agent: "claude" },
+    ]);
+  });
+
+  it("posts nothing for an agent the host did not offer, or a worktree the tree does not carry", () => {
+    const h = mount();
+    h.controller.handleTreeResponse(response());
+    h.controller.handleLaunchTargets(TWO_STARTABLE);
+    h.controller.quickLaunch(firstWorktree().id, "opencode");
+    h.controller.quickLaunch("/wt/not-in-the-tree", "claude");
+    expect(launches(h)).toEqual([]);
+  });
+});
+
 describe("the create a toolbar with no repository opens", () => {
   const REPO_A = "/Users/dev/Projects/ai-oss/anywhere-terminal/.git";
   const REPO_B = "/Users/dev/Projects/cyberk-skills/.git";

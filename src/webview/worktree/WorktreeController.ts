@@ -263,6 +263,16 @@ export class WorktreeController {
     return this.agentActions.launchOfferFor(worktreeId);
   }
 
+  /** Agents the tab bar may start in `worktreeId` with one click; empty → none. */
+  quickLaunchAgentsFor(worktreeId: string): string[] {
+    return this.agentActions.quickLaunchAgentsFor(worktreeId);
+  }
+
+  /** Start `agentId` in `worktreeId` from the tab bar, under its default posture. */
+  quickLaunch(worktreeId: string, agentId: string): void {
+    this.agentActions.quickLaunch(worktreeId, agentId);
+  }
+
   /** The host's answer to "which agents can start a fresh session here". */
   handleLaunchTargets(msg: VaultLaunchTargetsMessage): void {
     this.agentActions.handleLaunchTargets(msg);

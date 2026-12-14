@@ -410,6 +410,14 @@ let worktreeController: WorktreeController | null = null;
 // Constructed on init beside the controller that feeds it, and owning the join
 // itself. See: webview/tabBarScopeWiring.ts and design.md D8.
 let tabBarScope: TabBarScopeWiring | null = null;
+/**
+ * Whether this surface can start an agent at all — the panel and sidebar can,
+ * an editor terminal cannot (its host holds no launcher), so it draws no
+ * launcher rather than one that does nothing.
+ */
+let agentLaunchAvailable = false;
+/** Agents the host can start in the workspace root, from `vaultStartTargets`. */
+let startableAgents: readonly string[] = [];
 /** Cmd+F / Ctrl+F find widget; created in bootstrap once #terminal-container exists. */
 let terminalSearch: TerminalSearchWidget | null = null;
 const pendingSplitAttachmentAcks = new Map<string, string>();
@@ -545,6 +553,34 @@ function requestNewTerminal(
   vscode.postMessage(worktreeId ? { type: "worktreeOpenTerminal", worktreeId } : { type: "createTab" });
 }
 
+/**
+ * The agents a launcher beside "+" can start, where "+" would open: a worktree
+ * takes the worktree panel's own start offer, since that is the answer the host
+ * admits a worktree launch against; the workspace root takes the quick-launch
+ * answer the vault's group headers use.
+ */
+function agentLaunchersFor(worktreeId: string | undefined): readonly string[] {
+  if (!agentLaunchAvailable) {
+    return [];
+  }
+  if (worktreeId === undefined) {
+    return startableAgents;
+  }
+  return worktreeController?.quickLaunchAgentsFor(worktreeId) ?? [];
+}
+
+/** Start a fresh session of `agent` where "+" would open a terminal. */
+function requestAgentStart(agent: string, worktreeId: string | undefined): void {
+  if (!agentLaunchersFor(worktreeId).includes(agent)) {
+    return;
+  }
+  if (worktreeId === undefined) {
+    vscode.postMessage({ type: "vaultStartAgent", agent });
+    return;
+  }
+  worktreeController?.quickLaunch(worktreeId, agent);
+}
+
 interface PendingSplitRequest {
   sourceTabId: string;
   sourcePaneId: string;
@@ -605,10 +641,17 @@ function updateTabBar(): void {
   // what the same pass dropped. Calling it again for the count would be a second
   // filter to keep in step.
   const data = buildTabBarData(store, tabBarScope?.effectiveScope());
+  // The same owner "+" opens in (`requestNewTerminal`'s default, which the
+  // scope chip also names), so a launcher and "+" never disagree on where.
+  const launchWorktreeId = worktreeIdForTerminalOwner(navigationController.getState().activeOwner);
   renderTabBar({
     tabBarEl,
     terminals: data.tabs,
     scope: tabBarScope?.chip(data.hiddenWaiting),
+    agentLaunchers: {
+      agents: agentLaunchersFor(launchWorktreeId),
+      onStart: (agent) => requestAgentStart(agent, launchWorktreeId),
+    },
     broadcastTabIds: broadcastInput.broadcastingTabIds(),
     zoomedTabIds: paneZoom.zoomedTabIds(),
     activeTabId: store.activeTabId,
@@ -1160,12 +1203,16 @@ const routeMessage = createMessageRouter({
     // it answers, never broadcast to both.
     if (msg.capability === "start") {
       worktreeController?.handleLaunchTargets(msg);
+      // The same answer gates the tab bar's launchers in a worktree.
+      updateTabBar();
       return;
     }
     vaultPanel?.handleLaunchTargets(msg);
   },
   onVaultStartTargets(msg) {
     vaultPanel?.setStartableAgents(msg.agents);
+    startableAgents = msg.agents;
+    updateTabBar();
   },
   onSubagentPreviewResponse(msg) {
     // Fill the (factory-owned) subagent popup. An `entryId` marks a nested
@@ -1564,6 +1611,12 @@ function handleInit(msg: InitMessage): void {
     () => true,
     () => restoredNavigation.state,
   );
+  // Asked here rather than only when the vault opens: the launchers beside "+"
+  // are on screen from the first frame, whatever the vault's state.
+  agentLaunchAvailable = msg.vaultActionsAvailable === true;
+  if (agentLaunchAvailable) {
+    vscode.postMessage({ type: "requestVaultStartTargets" });
+  }
   showDragDropTip();
 }
 
