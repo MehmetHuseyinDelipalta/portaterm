@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.53.0] — 2026-12-14
+
+### Added
+
+- **Start an agent from the tab bar.** Next to **+**, each AI agent installed on this machine (Claude Code, Codex, OpenCode, Cursor Agent) has a button that starts a new session of it in one click. The agent starts where **+** would open a terminal: in the workspace root, or in the worktree of the tab you are in. It uses the agent's default permission mode, and runs in the active tab if that is a fresh shell nobody has typed into, otherwise in a new tab. When the view is narrower than 360px and two or more agents are installed, the buttons fold into one **▾** menu. Terminals in editor tabs show no buttons.
+
 ## [0.52.0] — 2026-12-04
 
 ### Added

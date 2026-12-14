@@ -99,6 +99,7 @@ Running an agent in the terminal floods it with file paths, diffs, and image att
 - **Clickable file paths** — paths in terminal output are underlined and open in the editor on click, jumping to the parsed line/column. Understands `src/foo.ts:42:7`, line ranges, Python tracebacks, Windows paths, `file://` URIs, and Claude/Codex CLI line-wrapping (`Read(/abs/path · lines 180-299)`).
 - **Hover to preview** — hover any path for a syntax-highlighted (Shiki) preview with line numbers and markdown rendering; the target line scrolls into view. A trust-policy gate keeps dotfiles and sensitive folders from auto-previewing — press `Cmd`/`Ctrl` to override for one file.
 - **Pasted-image previews** — paste an image into Claude Code / Codex / OpenCode and the CLI shows a `[Image #N]` placeholder; hover it to see the image you actually attached. Captured locally at paste time — nothing is sent anywhere.
+- **Start an agent in one click** — next to the tab bar's **+**, each AI agent installed on this machine (Claude Code, Codex, OpenCode, Cursor Agent) has its own button. A click starts a new session of that agent where **+** would open a terminal — the workspace root, or the worktree of the tab you are in — with the agent's default permission mode, in the active tab if it is a fresh shell nobody has typed into, otherwise in a new tab. In a narrow view the buttons fold into one **▾** menu. Editor-tab terminals show none.
 
 ## 🪟 Put it anywhere
 
