@@ -43,20 +43,31 @@ export interface VaultRowCallbacks {
 export const ROW_TAG_CHIPS = 2;
 
 export function canResumeVaultEntry(entry: VaultSessionEntry): boolean {
-  return entry.agent === "cursor" ? entry.source === "cli" && entry.canResume === true : entry.canResume !== false;
+  if (entry.agent === "cursor" || entry.agent === "antigravity") {
+    return entry.source === "cli" && entry.canResume === true && !entry.sessionId.startsWith("ide:");
+  }
+  return entry.canResume !== false;
 }
 
-export function cursorSourceLabel(entry: VaultSessionEntry): string | undefined {
-  if (entry.agent !== "cursor") {
-    return undefined;
+export function entrySourceInfo(entry: VaultSessionEntry): { badge: string; full: string } | undefined {
+  if (entry.agent === "cursor") {
+    if (entry.source === "cli") {
+      return { badge: "CLI", full: "Cursor CLI" };
+    }
+    if (entry.source === "ide") {
+      return { badge: "IDE", full: "Cursor IDE" };
+    }
+    return entry.sessionId.startsWith("project:") ? { badge: "Project", full: "Cursor Project" } : undefined;
   }
-  if (entry.source === "cli") {
-    return "CLI";
+  if (entry.agent === "antigravity") {
+    if (entry.source === "cli") {
+      return { badge: "CLI", full: "Antigravity CLI" };
+    }
+    if (entry.source === "ide") {
+      return { badge: "IDE", full: "Antigravity IDE" };
+    }
   }
-  if (entry.source === "ide") {
-    return "IDE";
-  }
-  return entry.sessionId.startsWith("project:") ? "Project" : undefined;
+  return undefined;
 }
 
 /** The word an open entry's Tab mark leads with, and the sentence behind it. */
@@ -227,12 +238,15 @@ export function renderRow(
   const mainEl = document.createElement("span");
   mainEl.className = "vault-row-main";
   mainEl.appendChild(titleEl);
-  const sourceLabel = cursorSourceLabel(entry);
-  if (sourceLabel) {
+  const sourceInfo = entrySourceInfo(entry);
+  if (sourceInfo) {
     const sourceBadge = document.createElement("span");
     sourceBadge.className = "vault-row-source";
-    sourceBadge.textContent = sourceLabel;
-    sourceBadge.setAttribute("aria-label", `Cursor ${sourceLabel}`);
+    if (accent) {
+      sourceBadge.classList.add(`vault-row-source--${accent}`);
+    }
+    sourceBadge.textContent = sourceInfo.badge;
+    sourceBadge.setAttribute("aria-label", sourceInfo.full);
     mainEl.appendChild(sourceBadge);
   }
   row.append(mainEl, marksEl);

@@ -2,6 +2,7 @@
 // record, so a continue handoff quotes the untruncated message (D7).
 
 import { asRecord } from "../utils/record";
+import { cleanAntigravityUserText } from "./readers/antigravityText";
 import { codexEventMessage } from "./readers/codexMessage";
 import { classifyUserRecord } from "./readers/userRecord";
 
@@ -20,6 +21,7 @@ export function extractMessageText(agent: string, record: string): string | null
     claude: fromClaude,
     codex: fromCodex,
     opencode: fromOpenCode,
+    antigravity: fromAntigravity,
   };
   const trimmed = byAgent[agent]?.(rec)?.trim();
   return trimmed ? trimmed : null;
@@ -51,6 +53,11 @@ export function resolveAssistantMessageRef(agent: string, record: string, reques
     const id = message?.id;
     return openCodeRole(message) === "assistant" && typeof id === "string" && id ? id : null;
   }
+  if (agent === "antigravity") {
+    // A transcript line has no id of its own; the reader addresses it by line.
+    const line = /^[1-9]\d*$/.test(requestedRef) ? requestedRef : null;
+    return rec.type === "PLANNER_RESPONSE" && typeof rec.content === "string" && rec.content.trim() ? line : null;
+  }
   return null;
 }
 
@@ -73,6 +80,13 @@ function fromCodex(rec: Record<string, unknown>): string | undefined {
   const payload = asRecord(rec.payload);
   const message = payload ? codexEventMessage(payload) : undefined;
   return message?.role === "user" ? message.text : undefined;
+}
+
+/** The preview shows a USER_INPUT as its cleaned prompt, so the handoff quotes the same. */
+function fromAntigravity(rec: Record<string, unknown>): string | undefined {
+  return rec.type === "USER_INPUT" && typeof rec.content === "string"
+    ? cleanAntigravityUserText(rec.content)
+    : undefined;
 }
 
 function fromOpenCode(rec: Record<string, unknown>): string | undefined {

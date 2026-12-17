@@ -48,6 +48,7 @@ function makeReaders(overrides: Partial<VaultReaders> = {}): VaultReaders {
     codex: vi.fn(async () => result([])),
     opencode: vi.fn(async () => result([])),
     cursor: vi.fn(async () => result([])),
+    antigravity: vi.fn(async () => result([])),
     ...overrides,
   };
 }
@@ -58,6 +59,7 @@ function makeEntryReaders(overrides: Partial<VaultEntryReaders> = {}): VaultEntr
     codex: vi.fn(async () => null),
     opencode: vi.fn(async () => null),
     cursor: vi.fn(async () => null),
+    antigravity: vi.fn(async () => null),
     ...overrides,
   };
 }
@@ -117,8 +119,9 @@ describe("VaultService.getEntry: single-entry resolve", () => {
     const codex = vi.fn(async () => null);
     const opencode = vi.fn(async () => null);
     const cursor = vi.fn(async () => null);
+    const antigravity = vi.fn(async () => null);
     const svc = new VaultService({
-      entryReaders: { claude, codex, opencode, cursor },
+      entryReaders: { claude, codex, opencode, cursor, antigravity },
     });
     const e = await svc.getEntry("claude:c1");
     expect(e?.id).toBe("claude:c1");
@@ -411,6 +414,7 @@ describe("VaultService cache: listCached + refresh", () => {
         codex: result([]).cache,
         opencode: result([]).cache,
         cursor: result([]).cache,
+        antigravity: result([]).cache,
       },
       entries: [entry("claude", "c1", 100)],
       unreadable: { count: 0, reasons: [] },
@@ -509,6 +513,7 @@ describe("VaultService cache: listCached + refresh", () => {
           codex: result([]).cache,
           opencode: result([]).cache,
           cursor: result([]).cache,
+          antigravity: result([]).cache,
         },
         entries: [entry("claude", "c1", 100)],
         unreadable: { count: 0, reasons: [] },
@@ -560,9 +565,10 @@ describe("VaultService cache: listCached + refresh", () => {
     const codex = vi.fn(async () => result([entry("codex", "x1", 20)]));
     const opencode = vi.fn(async () => result([entry("opencode", "o1", 10)]));
     const cursor = vi.fn(async () => result([entry("cursor", "chat-old", 1)]));
+    const antigravity = vi.fn(async () => result([]));
     const cache = makeCacheStore(null);
     const svc = new VaultService({
-      readers: { claude, codex, opencode, cursor },
+      readers: { claude, codex, opencode, cursor, antigravity },
       cacheStore: cache.store as unknown as VaultCacheStore,
     });
     const seeded = await svc.refresh();

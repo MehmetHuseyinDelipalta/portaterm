@@ -8,6 +8,7 @@
 // createSession call + the `tabCreated` post so the terminal becomes visible (D5).
 
 import { type OpenCodeGeneration, openCodeGeneration } from "../opencode/generation";
+import { isAntigravityCliResumableEntry } from "./antigravityCapabilities";
 import { isCursorCliResumableEntry } from "./cursorCapabilities";
 import {
   build,
@@ -152,7 +153,11 @@ export class VaultLauncher {
       throw new VaultLaunchError(`No vault session: ${entryId}`, "unknown-entry");
     }
     const { entry } = target;
-    if (entry.canResume === false || (entry.agent === "cursor" && !isCursorCliResumableEntry(entry))) {
+    if (
+      entry.canResume === false ||
+      (entry.agent === "cursor" && !isCursorCliResumableEntry(entry)) ||
+      (entry.agent === "antigravity" && !isAntigravityCliResumableEntry(entry))
+    ) {
       throw new VaultLaunchError(`Resume is not supported for ${entryId}`, "resume-unsupported");
     }
     if (!(await target.verify())) {

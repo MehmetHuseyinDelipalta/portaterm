@@ -151,7 +151,7 @@ describe("VaultCacheStore", () => {
   // Versions 5 and 6 predate the current Cursor derivation; version 9 predates
   // OpenCode's cross-store dedupe and archive filter; version 10 predates Codex
   // thread names and attached-thread hiding; future versions are unsupported.
-  it.each([1, 3, 5, 6, 8, 9, 10, VAULT_CACHE_VERSION + 1])("discards version %s", (version) => {
+  it.each([1, 3, 5, 6, 8, 9, 10, 11, VAULT_CACHE_VERSION + 1])("discards version %s", (version) => {
     harness.files.set(CACHE_FILE, JSON.stringify({ ...doc(), version }));
     expect(store.load()).toBeNull();
   });

@@ -12,6 +12,7 @@ import { cursorSwitchedToGrokHint } from "../cursor/cursorGrokSwitch";
 import type { OpenCodeGeneration } from "../opencode/generation";
 import { posixShellQuote } from "../utils/posixShellQuote";
 import { readsAsFlag } from "../utils/readsAsFlag";
+import { isAntigravityCliResumableEntry } from "./antigravityCapabilities";
 import { applyContextTag, readClaudeContextTag } from "./claudeContextTag";
 import { isCursorCliResumableEntry } from "./cursorCapabilities";
 import { getAgentDefinition } from "./registry";
@@ -107,6 +108,12 @@ function assertLaunchCapability(entry: VaultSessionEntry, mode: LaunchMode): voi
   }
   if (entry.agent === "cursor") {
     if (!isCursorCliResumableEntry(entry)) {
+      throw new VaultLaunchError(`Resume is not supported for ${entry.id}`, "resume-unsupported");
+    }
+    return;
+  }
+  if (entry.agent === "antigravity") {
+    if (!isAntigravityCliResumableEntry(entry)) {
       throw new VaultLaunchError(`Resume is not supported for ${entry.id}`, "resume-unsupported");
     }
     return;

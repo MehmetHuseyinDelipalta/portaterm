@@ -183,3 +183,50 @@ describe("codex paginated rollouts (item_completed)", () => {
     expect(resolveAssistantMessageRef("codex", user, "#7")).toBeNull();
   });
 });
+
+describe("Antigravity transcript lines", () => {
+  const line = (rec: Record<string, unknown>) => JSON.stringify(rec);
+
+  it("quotes a USER_INPUT as the preview shows it, without Antigravity's envelope", () => {
+    const raw =
+      "<USER_REQUEST>\nport the reader\n</USER_REQUEST>\n<ADDITIONAL_METADATA>local time</ADDITIONAL_METADATA>";
+    expect(extractMessageText("antigravity", line({ type: "USER_INPUT", content: raw }))).toBe("port the reader");
+    expect(extractMessageText("antigravity", line({ type: "USER_INPUT", content: "  plain prompt  " }))).toBe(
+      "plain prompt",
+    );
+  });
+
+  it("does not quote a reply, a prompt that is only envelope, or a non-text content", () => {
+    expect(extractMessageText("antigravity", line({ type: "PLANNER_RESPONSE", content: "ported" }))).toBeNull();
+    expect(
+      extractMessageText(
+        "antigravity",
+        line({ type: "USER_INPUT", content: "<USER_SETTINGS_CHANGE>x</USER_SETTINGS_CHANGE>" }),
+      ),
+    ).toBeNull();
+    expect(extractMessageText("antigravity", line({ type: "USER_INPUT", content: ["port"] }))).toBeNull();
+  });
+
+  it("anchors on a reply with text, addressed by the line it was requested at", () => {
+    expect(resolveAssistantMessageRef("antigravity", line({ type: "PLANNER_RESPONSE", content: "ported" }), "12")).toBe(
+      "12",
+    );
+  });
+
+  it("refuses a user turn, a reply with no text, and a locator that is not a line", () => {
+    const reply = line({ type: "PLANNER_RESPONSE", content: "ported" });
+    expect(resolveAssistantMessageRef("antigravity", line({ type: "USER_INPUT", content: "hi" }), "3")).toBeNull();
+    // A tool-only step shows no message in the preview, so it is no reply to continue from.
+    expect(
+      resolveAssistantMessageRef(
+        "antigravity",
+        line({ type: "PLANNER_RESPONSE", content: "  ", tool_calls: [{}] }),
+        "3",
+      ),
+    ).toBeNull();
+    expect(resolveAssistantMessageRef("antigravity", line({ type: "PLANNER_RESPONSE" }), "3")).toBeNull();
+    expect(resolveAssistantMessageRef("antigravity", reply, "0")).toBeNull();
+    expect(resolveAssistantMessageRef("antigravity", reply, "#3")).toBeNull();
+    expect(resolveAssistantMessageRef("antigravity", reply, "3a")).toBeNull();
+  });
+});

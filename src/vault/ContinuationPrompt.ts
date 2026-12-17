@@ -46,6 +46,9 @@ function anchorLine(agent: string, msgRef: string): string | null {
   if (agent === "opencode") {
     return `The reply you are continuing from is the row with message id ${msgRef}.`;
   }
+  if (agent === "antigravity" && /^[1-9]\d*$/.test(msgRef)) {
+    return `The reply you are continuing from is on line ${msgRef} of the transcript — seek to it rather than reading from the top.`;
+  }
   return null;
 }
 

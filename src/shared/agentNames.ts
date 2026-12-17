@@ -39,15 +39,16 @@ function tokenPattern(name: string): RegExp {
  *
  * Ordered longest-first so a compound token is tested before any prefix of it.
  */
-export const TITLE_AGENT_NAMES: ReadonlyArray<{ token: string; agent: VaultAgentId }> = [
-  { token: "cursor-agent", agent: "cursor" },
-  { token: "opencode", agent: "opencode" },
-  { token: "claude", agent: "claude" },
-  { token: "codex", agent: "codex" },
+export const TITLE_AGENT_NAMES: ReadonlyArray<{ name: string; agent: VaultAgentId }> = [
+  { name: "cursor-agent", agent: "cursor" },
+  { name: "antigravity", agent: "antigravity" },
+  { name: "opencode", agent: "opencode" },
+  { name: "claude", agent: "claude" },
+  { name: "codex", agent: "codex" },
 ];
 
 const TITLE_AGENT_PATTERNS: ReadonlyArray<{ re: RegExp; agent: VaultAgentId }> = TITLE_AGENT_NAMES.map(
-  ({ token, agent }) => ({ re: tokenPattern(token), agent }),
+  ({ name, agent }) => ({ re: tokenPattern(name), agent }),
 );
 
 /**

@@ -2719,6 +2719,47 @@ describe("VaultPanel session preview (redesign 5_2)", () => {
     expect(host.querySelector(".vault-action--resume")).toBeNull();
   });
 
+  it("marks an Antigravity row with its own CLI/IDE badge in Antigravity's accent", () => {
+    const host = createHost();
+    const panel = new VaultPanel({ host, postMessage: () => {}, getInitialCollapsed: () => false });
+    panel.render(
+      result([
+        entry({ id: "antigravity:c1", agent: "antigravity", sessionId: "c1", source: "cli", canResume: true }),
+        entry({ id: "antigravity:ide:c2", agent: "antigravity", sessionId: "ide:c2", source: "ide", canResume: false }),
+      ]),
+    );
+    const badges = [...host.querySelectorAll<HTMLElement>(".vault-row-source")];
+    expect(badges.map((b) => [b.textContent, b.getAttribute("aria-label"), b.className])).toEqual([
+      ["CLI", "Antigravity CLI", "vault-row-source vault-row-source--antigravity"],
+      ["IDE", "Antigravity IDE", "vault-row-source vault-row-source--antigravity"],
+    ]);
+    // A Cursor badge names its own agent and keeps the default (Cursor) accent.
+    panel.render(result([entry({ id: "cursor:chat-1", agent: "cursor", source: "cli", canResume: true })]));
+    expect(host.querySelector(".vault-row-source")?.className).toBe("vault-row-source vault-row-source--cursor");
+  });
+
+  it("offers Resume only on an Antigravity CLI session", () => {
+    const host = createHost();
+    const posted: Array<{ type: string; entryId?: string | null }> = [];
+    const panel = new VaultPanel({ host, postMessage: (m) => posted.push(m), getInitialCollapsed: () => false });
+    const rows = [
+      entry({ id: "antigravity:c1", agent: "antigravity", sessionId: "c1", source: "cli", canResume: true }),
+      entry({ id: "antigravity:ide:c2", agent: "antigravity", sessionId: "ide:c2", source: "ide", canResume: false }),
+      // A CLI-labelled row whose id still names the IDE store is not resumable.
+      entry({ id: "antigravity:ide:c3", agent: "antigravity", sessionId: "ide:c3", source: "cli", canResume: true }),
+      // Nor is a CLI row the reader did not mark resumable.
+      entry({ id: "antigravity:c4", agent: "antigravity", sessionId: "c4", source: "cli" }),
+    ];
+    panel.render(result(rows));
+    const resumable = [...host.querySelectorAll<HTMLElement>(".vault-row")]
+      .filter((row) => row.querySelector(".vault-action--resume") !== null)
+      .map((row) => row.dataset.entryId);
+    expect(resumable).toEqual(["antigravity:c1"]);
+
+    host.querySelector<HTMLElement>(".vault-row")?.click();
+    expect(host.querySelector(".vault-preview-meta")?.textContent).toContain("SourceAntigravity CLI");
+  });
+
   it("opens a compatible Cursor chat preview while Resume remains explicit", () => {
     const host = createHost();
     const posted: Array<{ type: string; entryId?: string | null }> = [];
@@ -5050,6 +5091,17 @@ describe("round-1 review fixes", () => {
     expect(block(css, ".vault-row-title")).toContain("text-overflow: ellipsis");
     expect(block(css, ".vault-row-title")).toContain("min-width: 0");
     expect(block(css, ".vault-row-source")).toContain("flex-shrink: 0");
+  });
+
+  it("colours the source badge from one variable an agent's modifier overrides", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const css = fs.readFileSync(path.join(here, "vaultPanel.css"), "utf8");
+    const badge = block(css, ".vault-row-source");
+    expect(badge).toContain("--_source-accent: var(--vault-accent-cursor)");
+    expect(badge).toContain("color: var(--_source-accent)");
+    expect(badge).toMatch(/border: 1px solid color-mix\(in srgb, var\(--_source-accent\) 55%, transparent\)/);
+    expect(block(css, ".vault-row-source--antigravity")).toContain("--_source-accent: var(--vault-accent-antigravity)");
+    expect(css).toMatch(/--vault-accent-antigravity: oklch\(/);
   });
 
   it("allows an ultra-narrow header to wrap without a fixed collapsed-height clip", () => {

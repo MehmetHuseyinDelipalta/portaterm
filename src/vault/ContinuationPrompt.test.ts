@@ -143,6 +143,15 @@ describe("buildContinuationPrompt — anchoring", () => {
     expect(prompt).toMatch(/line 87/i);
   });
 
+  it("names an antigravity message by its transcript line", () => {
+    const agy = claude({ agent: "antigravity", sessionPath: "/brain/c1/.system_generated/logs/transcript_full.jsonl" });
+    const prompt = buildContinuationPrompt(agy, { instruction: "do it", confirmIntent: false, anchorRef: "12" });
+    expect(prompt).toContain("on line 12 of the transcript");
+    // Anything but a line number is not where the reader would seek.
+    const odd = buildContinuationPrompt(agy, { instruction: "do it", confirmIntent: false, anchorRef: "12a" });
+    expect(odd).not.toMatch(/on line/);
+  });
+
   it("names an opencode message by its row id", () => {
     const prompt = buildContinuationPrompt(claude({ agent: "opencode", sessionPath: undefined }), {
       instruction: "do it",

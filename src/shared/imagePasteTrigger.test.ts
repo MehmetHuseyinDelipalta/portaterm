@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { agentKindForExecutable } from "../vault/registry";
 import { AGENT_USES_CTRL_V, VAULT_AGENT_IDS, type VaultAgentId } from "../vault/types";
 import { ALT_V_PASTE, BRACKETED_EMPTY_PASTE, CTRL_V_PASTE, getImagePastePtyTrigger } from "./imagePasteTrigger";
 
@@ -12,7 +13,7 @@ describe("AGENT_USES_CTRL_V completeness", () => {
     // incomplete one is rejected. This line compiles as an error on purpose —
     // if the record stops being required, `@ts-expect-error` goes unused and
     // the type check fails, which is the alarm.
-    // @ts-expect-error — `cursor` omitted.
+    // @ts-expect-error — `cursor` and `antigravity` omitted.
     const incomplete = { claude: false, codex: true, opencode: true } satisfies Record<VaultAgentId, boolean>;
     expect(incomplete).toBeTruthy();
   });
@@ -38,5 +39,12 @@ describe("getImagePastePtyTrigger", () => {
     }
     expect(BRACKETED_EMPTY_PASTE).toBe("\x1b[200~\x1b[201~");
     expect(ALT_V_PASTE).toBe("\x1bv");
+  });
+
+  it("uses the OS-native signal for an agy (Antigravity) pane too", () => {
+    const agent = agentKindForExecutable("/usr/local/bin/agy");
+    expect(agent).toBe("antigravity");
+    expect(getImagePastePtyTrigger(agent, "darwin")).toBe(BRACKETED_EMPTY_PASTE);
+    expect(getImagePastePtyTrigger(agent, "win32")).toBe(ALT_V_PASTE);
   });
 });

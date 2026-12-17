@@ -191,8 +191,9 @@ export type ListReader = (prev?: ReaderListCache, hint?: ReaderRefreshHint) => P
  *  derivation to each store's documented raw type. v10 lists one OpenCode entry per id
  *  across the 1.x and 2.x stores and hides archived OpenCode sessions. v11 titles a
  *  paginated Codex thread by its name, hides attached Codex threads, lists a reverted
- *  thread once and lists compressed rollouts. */
-export const VAULT_CACHE_VERSION = 11 as const;
+ *  thread once and lists compressed rollouts. v12 adds Antigravity, whose CLI source and
+ *  resumability come from CLI conversation ownership. */
+export const VAULT_CACHE_VERSION = 12 as const;
 
 /** The persisted cache document (design.md D4). */
 export interface VaultListCacheFileV1 {
