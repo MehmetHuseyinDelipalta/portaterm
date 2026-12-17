@@ -95,6 +95,7 @@ function applyTailField(out: ClaudeTailFields, obj: Record<string, unknown>): vo
   // dedicated `{type:"permission-mode"}` record and ordinary records' top-level
   // field, so it is read off any record rather than one record type (D1).
   assign("permissionMode", obj.permissionMode);
+  out.permissionMode = claudePermissionMode(out.permissionMode);
   switch (obj.type) {
     case "custom-title":
       assign("customTitle", obj.customTitle);
@@ -106,6 +107,12 @@ function applyTailField(out: ClaudeTailFields, obj: Record<string, unknown>): vo
       assign("lastPrompt", obj.lastPrompt);
       break;
   }
+}
+
+/** `manual` is the newer name for `default`; folding it keeps the captured
+ *  posture equal to a choice id every supported CLI accepts. */
+export function claudePermissionMode(mode: string | undefined): string | undefined {
+  return mode === "manual" ? "default" : mode;
 }
 
 /**
