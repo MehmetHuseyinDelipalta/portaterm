@@ -581,7 +581,9 @@ describe("VaultPanel open sessions", () => {
     const title = marked?.querySelector(".vault-row-title");
     expect(title?.textContent).toBe("the title");
     expect(title?.children).toHaveLength(0);
-    expect(title?.nextElementSibling?.className).toBe("vault-row-marks");
+    // The title's cell (title plus any source badge) is followed by the marks column.
+    expect(title?.parentElement?.className).toBe("vault-row-main");
+    expect(title?.parentElement?.nextElementSibling?.className).toBe("vault-row-marks");
     const marks = marked?.querySelector(".vault-row-marks");
     expect(Array.from(marks?.children ?? []).map((c) => c.className)).toEqual(["vault-row-pin", "vault-row-tab"]);
     // A row with nothing to mark keeps the column, empty, so the grid stays aligned.
@@ -2699,6 +2701,22 @@ describe("VaultPanel session preview (redesign 5_2)", () => {
       detail: detail({ entryId: "codex:a", firstPrompt: "p", partial: true, limitedReason: "Index only." }),
     });
     expect(host.querySelector(".vault-preview-notice")?.textContent).toBe("Index only.");
+  });
+
+  it("keeps the source badge outside the ellipsized title so a long title cannot clip it", () => {
+    const host = createHost();
+    const panel = new VaultPanel({ host, postMessage: () => {}, getInitialCollapsed: () => false });
+    const long = "a Cursor IDE conversation title far too long to fit inside a sidebar row";
+    panel.render(
+      result([entry({ id: "cursor:ide:c1", agent: "cursor", source: "ide", canResume: false, title: long })]),
+    );
+    const titleEl = host.querySelector(".vault-row-title");
+    const badge = host.querySelector(".vault-row-source");
+    expect(titleEl?.textContent).toBe(long);
+    expect(badge?.textContent).toBe("IDE");
+    expect(titleEl?.contains(badge ?? null)).toBe(false);
+    expect(badge?.parentElement).toBe(titleEl?.parentElement);
+    expect(host.querySelector(".vault-action--resume")).toBeNull();
   });
 
   it("opens a compatible Cursor chat preview while Resume remains explicit", () => {
@@ -5020,6 +5038,18 @@ describe("round-1 review fixes", () => {
     expect(block(css, ".vault-body"), ".vault-body is not a column").toContain("flex-direction: column");
     // And it keeps its height under pressure instead of being squeezed to nothing.
     expect(block(css, ".vault-groupbar"), ".vault-groupbar can shrink").toContain("flex: 0 0 auto");
+  });
+
+  it("lets a long title give way to its source badge, never the badge to the title", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const css = fs.readFileSync(path.join(here, "vaultPanel.css"), "utf8");
+    // The title cell shrinks below its content, the title ellipsizes inside it,
+    // and the badge beside it keeps its width.
+    expect(block(css, ".vault-row-main")).toContain("display: flex");
+    expect(block(css, ".vault-row-main")).toContain("min-width: 0");
+    expect(block(css, ".vault-row-title")).toContain("text-overflow: ellipsis");
+    expect(block(css, ".vault-row-title")).toContain("min-width: 0");
+    expect(block(css, ".vault-row-source")).toContain("flex-shrink: 0");
   });
 
   it("allows an ultra-narrow header to wrap without a fixed collapsed-height clip", () => {

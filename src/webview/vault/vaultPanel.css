@@ -601,6 +601,11 @@
 }
 
 /* Title — single line, ellipsis. */
+.vault-row-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .vault-row-title {
   color: inherit;
   font-size: 13px;
@@ -670,6 +675,7 @@ button.vault-row-tag:focus-visible {
   color: var(--vscode-descriptionForeground);
 }
 .vault-row-source {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   margin-left: 6px;
