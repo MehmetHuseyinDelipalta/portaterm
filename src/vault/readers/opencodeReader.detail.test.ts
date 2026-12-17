@@ -20,7 +20,14 @@ import { MAX_RECORD_BYTES } from "./recordLine";
 function snapshotOf(query: (db: string, sql: string) => Promise<SqliteResult>) {
   return (async (dbPath: string, callback: (snapshot: SqliteSnapshot) => Promise<unknown>) => ({
     status: "ok" as const,
-    value: await callback({ query: (sql: string) => query(dbPath, sql) }),
+    // A 1.x store: the table probe is answered here so each test's mock sees only
+    // the detail reads it routes.
+    value: await callback({
+      query: (sql: string) =>
+        sql.includes("sqlite_master")
+          ? Promise.resolve<SqliteResult>({ status: "ok", rows: [{ name: "session" }] })
+          : query(dbPath, sql),
+    }),
   })) as unknown as typeof withSqliteSnapshot;
 }
 
@@ -999,6 +1006,14 @@ describe("splitOpencodeSubtaskTitle", () => {
 describe("readOpenCodeMessageRecord", () => {
   const messageRow = { id: "msg_1", time_created: 1, data: JSON.stringify({ role: "user" }) };
   const partRow = { id: "p1", time_created: 2, data: JSON.stringify({ type: "text", text: "hi" }) };
+  /** A 1.x store: the table probe finds `session`; the record query gets `result`. */
+  const recordStore = (result: SqliteResult) =>
+    vi.fn(
+      async (_db: string, sql: string): Promise<SqliteResult> =>
+        sql.includes("sqlite_master") ? { status: "ok", rows: [{ name: "session" }] } : result,
+    );
+  const recordQueries = (fn: ReturnType<typeof recordStore>) =>
+    fn.mock.calls.filter(([, sql]) => !sql.includes("sqlite_master"));
 
   it("refuses a failed same-snapshot query", async () => {
     const res = await readOpenCodeMessageRecord("ses_1", "msg_1", {
@@ -1015,33 +1030,29 @@ describe("readOpenCodeMessageRecord", () => {
   });
 
   it("returns too-large from one query without fetching payloads later", async () => {
-    const readSqliteFn = vi.fn(
-      async (_db: string, _sql: string): Promise<SqliteResult> => ({
-        status: "ok",
-        rows: [{ source_bytes: MAX_RECORD_BYTES + 1, record_json: null }],
-      }),
-    );
+    const readSqliteFn = recordStore({
+      status: "ok",
+      rows: [{ source_bytes: MAX_RECORD_BYTES + 1, record_json: null }],
+    });
 
     await expect(readOpenCodeMessageRecord("ses_1", "msg_1", { dataDir: "/x/oc", readSqliteFn })).resolves.toEqual({
       ok: false,
       reason: "too-large",
     });
-    expect(readSqliteFn).toHaveBeenCalledTimes(1);
+    expect(recordQueries(readSqliteFn)).toHaveLength(1);
   });
 
   it("returns the complete record from the same bounded snapshot", async () => {
     const record = JSON.stringify({ message: messageRow, parts: [partRow] });
-    const readSqliteFn = vi.fn(
-      async (_db: string, _sql: string): Promise<SqliteResult> => ({
-        status: "ok",
-        rows: [{ source_bytes: Buffer.byteLength(record), record_json: record }],
-      }),
-    );
+    const readSqliteFn = recordStore({
+      status: "ok",
+      rows: [{ source_bytes: Buffer.byteLength(record), record_json: record }],
+    });
 
     const result = await readOpenCodeMessageRecord("ses_1", "msg_1", { dataDir: "/x/oc", readSqliteFn });
     expect(result.ok && JSON.parse(result.line)).toEqual({ message: messageRow, parts: [partRow] });
-    expect(readSqliteFn).toHaveBeenCalledTimes(1);
-    expect(readSqliteFn.mock.calls[0]?.[1]).toMatch(/CASE[\s\S]+json_group_array/i);
+    expect(recordQueries(readSqliteFn)).toHaveLength(1);
+    expect(recordQueries(readSqliteFn)[0]?.[1]).toMatch(/CASE[\s\S]+json_group_array/i);
   });
 });
 

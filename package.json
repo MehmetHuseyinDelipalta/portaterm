@@ -182,7 +182,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "description": "Let OpenCode report which session each terminal is running, so its worktree row is named. Reporting is fail-open, sends only the session id, and never touches your own OpenCode configuration."
+          "description": "Let OpenCode report which session each terminal is running, so its worktree row is named. Reporting is fail-open, sends only the session id, and never touches your own OpenCode configuration. OpenCode 1.x only for now: OpenCode 2 would read the plugin folder in place of your own configuration, so terminals get no reporting there."
         },
         "portaterm.fileSearch.maxResults": {
           "type": "number",

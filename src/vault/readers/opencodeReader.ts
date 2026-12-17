@@ -14,6 +14,8 @@ import { boundedPreview } from "../preview";
 import {
   readPrimarySqlite,
   type readSqlite,
+  type SqliteResult,
+  type SqliteSnapshotResult,
   withPrimarySqliteSnapshot,
   type withSqliteSnapshot,
   writeSqlite,
@@ -43,6 +45,16 @@ import {
   truncate,
   truncateRich,
 } from "./detail";
+import {
+  type OpenCodeDetailSql,
+  type OpenCodeStoreTables,
+  STORE_TABLES_SQL,
+  storeTablesOf,
+  V2_SESSION_SELECT,
+  v2DetailRows,
+  v2DetailSql,
+  v2ModelAndAgent,
+} from "./opencodeV2";
 import { MAX_RECORD_BYTES, type RecordLineResult } from "./recordLine";
 import { parseEpochMilliseconds } from "./timestamp";
 import { createToolTally, toolStats } from "./toolTally";
@@ -62,12 +74,19 @@ const DETAIL_PART_HEAD = 1000;
 const DETAIL_PART_TAIL = 4000;
 /** Bound the direct-child stubs embedded in a parent's detail timeline. */
 const CHILD_LIMIT = 100;
+const V2_DETAIL_LIMITS = {
+  messageHead: DETAIL_MESSAGE_HEAD,
+  messageTail: DETAIL_MESSAGE_TAIL,
+  partHead: DETAIL_PART_HEAD,
+  partTail: DETAIL_PART_TAIL,
+  child: CHILD_LIMIT,
+};
 
 // Shared SELECT (columns + correlated title/first-prompt subqueries). The list
 // adds the top-level `parent_id` filter + ordering/limit; the single-entry resolve
 // The point lookup adds `WHERE s.id = ?` and keeps no filter so a child session
 // is still resolvable by id for resume.
-const OPENCODE_SESSION_SELECT = `SELECT s.id, s.title, s.directory, s.time_updated, (
+const V1_SESSION_SUBQUERIES = `(
     SELECT data FROM message
     WHERE session_id = s.id AND data LIKE '%"role":"assistant"%'
     ORDER BY time_created DESC LIMIT 1
@@ -76,13 +95,149 @@ const OPENCODE_SESSION_SELECT = `SELECT s.id, s.title, s.directory, s.time_updat
     WHERE p.session_id = s.id AND m.data LIKE '%"role":"user"%'
       AND p.data LIKE '%"type":"text"%' AND p.data NOT LIKE '%"synthetic":true%'
     ORDER BY p.time_created ASC LIMIT 1
-) AS first_user_part
+) AS first_user_part`;
+
+const OPENCODE_SESSION_SELECT = `SELECT s.id, s.title, s.directory, s.time_updated, ${V1_SESSION_SUBQUERIES}
 FROM session s`;
 
 const OPENCODE_SESSION_SQL = `${OPENCODE_SESSION_SELECT}
-WHERE s.parent_id IS NULL OR s.parent_id = ''
+WHERE (s.parent_id IS NULL OR s.parent_id = '') AND s.time_archived IS NULL
 ORDER BY s.time_updated DESC
 LIMIT ${ROW_LIMIT}`;
+
+/** The 1.x columns in the shape the 2.x SELECT shares (`store`, `agent`, `model`). */
+const V1_STORE_SELECT = `SELECT 'v1' AS store, s.id, s.title, s.directory, s.time_updated, NULL AS agent, NULL AS model,
+  ${V1_SESSION_SUBQUERIES}
+FROM session s`;
+
+// One entry per id: the 2.x copy unless the 1.x copy is strictly
+// newer. Each side excludes what the other serves, so a merge is disjoint. The
+// exclusions ignore archiving, so an archived copy never lets its stale twin back.
+const V1_SUPERSEDED = "EXISTS (SELECT 1 FROM session_v2 w WHERE w.id = s.id AND w.time_updated >= s.time_updated)";
+/** {@link V1_SUPERSEDED} for an UPDATE, whose target row cannot take the `s` alias. */
+const V1_SUPERSEDED_LIVE =
+  "EXISTS (SELECT 1 FROM session_v2 w WHERE w.id = session.id AND w.time_updated >= session.time_updated)";
+const V2_SUPERSEDED = "EXISTS (SELECT 1 FROM session o WHERE o.id = v.id AND o.time_updated > v.time_updated)";
+
+function servedV2(where: string, tables: OpenCodeStoreTables): string {
+  return `${V2_SESSION_SELECT}
+WHERE (${where})${tables.v1 ? `\n  AND NOT ${V2_SUPERSEDED}` : ""}`;
+}
+
+function servedV1(where: string): string {
+  return `${V1_STORE_SELECT}
+WHERE (${where})
+  AND NOT ${V1_SUPERSEDED}`;
+}
+
+/**
+ * The list once `session_v2` exists: each store's roots, newest first, each
+ * capped before the merge so neither branch maps more than one list's worth.
+ */
+function openCodeListSql(tables: OpenCodeStoreTables): string {
+  const v2 = `SELECT * FROM (${servedV2("(v.parent_id IS NULL OR v.parent_id = '') AND v.time_archived IS NULL", tables)}
+ORDER BY v.time_updated DESC LIMIT ${ROW_LIMIT})`;
+  const v1 = `SELECT * FROM (${servedV1("(s.parent_id IS NULL OR s.parent_id = '') AND s.time_archived IS NULL")}
+ORDER BY s.time_updated DESC LIMIT ${ROW_LIMIT})`;
+  return `SELECT * FROM (${tables.v1 ? `${v2}\nUNION ALL\n${v1}` : v2})
+ORDER BY time_updated DESC LIMIT ${ROW_LIMIT}`;
+}
+
+/** Which store serves one id under D1, or undefined when the store could not be read. */
+async function servingStore(
+  query: Query,
+  sessionId: string,
+): Promise<{ store: "v1" | "v2"; tables: OpenCodeStoreTables } | undefined> {
+  const probe = await query(STORE_TABLES_SQL);
+  if (probe.status !== "ok") {
+    return undefined;
+  }
+  const tables = storeTablesOf(probe.rows);
+  if (!tables.v2 || !tables.v1) {
+    return { store: tables.v2 ? "v2" : "v1", tables };
+  }
+  const served =
+    await query(`SELECT 'v2' AS store FROM session_v2 v WHERE v.id = '${sessionId}' AND NOT ${V2_SUPERSEDED}
+UNION ALL
+SELECT 'v1' AS store FROM session s WHERE s.id = '${sessionId}' AND NOT ${V1_SUPERSEDED}
+LIMIT 1`);
+  if (served.status !== "ok") {
+    return undefined;
+  }
+  return { store: served.rows[0]?.store === "v1" ? "v1" : "v2", tables };
+}
+
+type Query = (sql: string) => Promise<SqliteResult>;
+
+/**
+ * One snapshot for a read whose queries depend on each other (a schema probe, the
+ * D1 winner, then the rows). An injected per-call reader is used as given.
+ */
+function withStoreSnapshot<T>(
+  options: OpenCodeReaderOptions,
+  dbPath: string,
+  use: (query: Query) => Promise<T>,
+): Promise<SqliteSnapshotResult<T>> {
+  if (options.withSqliteSnapshotFn) {
+    return options.withSqliteSnapshotFn(dbPath, (snapshot) => use((sql) => snapshot.query(sql)));
+  }
+  const read = options.readSqliteFn;
+  if (read) {
+    return use((sql) => read(dbPath, sql)).then((value) => ({ status: "ok" as const, value }));
+  }
+  return withPrimarySqliteSnapshot(dbPath, (snapshot) => use((sql) => snapshot.query(sql)));
+}
+
+/**
+ * Direct children when both stores exist: each child id from its D1 winner, so the
+ * stub matches what opening that child reads.
+ */
+function servedChildrenSql(sessionId: string): { children: string; childProbe: string } {
+  const v2Where = `c.parent_id = '${sessionId}'
+      AND NOT EXISTS (SELECT 1 FROM session o WHERE o.id = c.id AND o.time_updated > c.time_updated)`;
+  const v1Where = `s.parent_id = '${sessionId}' AND NOT ${V1_SUPERSEDED}`;
+  const v2 = `SELECT c.id, c.title, c.agent, c.time_created, (
+      SELECT data FROM session_message WHERE session_id = c.id AND type = 'user' ORDER BY seq ASC LIMIT 1
+    ) AS first_user_part
+    FROM session_v2 c WHERE ${v2Where}`;
+  const v1 = `SELECT s.id, s.title, s.agent, s.time_created, (
+      SELECT p.data FROM part p JOIN message m ON p.message_id = m.id
+      WHERE p.session_id = s.id AND m.data LIKE '%"role":"user"%'
+        AND p.data LIKE '%"type":"text"%' AND p.data NOT LIKE '%"synthetic":true%'
+      ORDER BY p.time_created ASC LIMIT 1
+    ) AS first_user_part
+    FROM session s WHERE ${v1Where}`;
+  return {
+    children: `SELECT * FROM (${v2}\nUNION ALL\n${v1}) ORDER BY time_created ASC LIMIT ${CHILD_LIMIT}`,
+    childProbe: `SELECT id FROM (SELECT c.id FROM session_v2 c WHERE ${v2Where}
+UNION ALL SELECT s.id FROM session s WHERE ${v1Where}) LIMIT 1 OFFSET ${CHILD_LIMIT}`,
+  };
+}
+
+/** Where a message record's rows live, per store (D3: 2.x parts are keyed by ordinal). */
+const V1_RECORD_SOURCE = {
+  messageTable: "message",
+  messageJson: "json_object('id', id, 'time_created', time_created, 'data', data)",
+  partTable: "part",
+  partKeys: "id, time_created",
+  partJson: "json_object('id', id, 'time_created', time_created, 'data', data)",
+  partOrder: "time_created ASC, id ASC",
+};
+const V2_RECORD_SOURCE = {
+  messageTable: "session_message",
+  messageJson: "json_object('id', id, 'type', type, 'seq', seq, 'time_created', time_created, 'data', data)",
+  partTable: "session_part",
+  partKeys: "ordinal",
+  partJson: "json_object('ordinal', ordinal, 'type', type, 'time_created', time_created, 'data', data)",
+  partOrder: "ordinal ASC",
+};
+
+/** One id from whichever store serves it; no root or archive filter, so any session resumes. */
+function openCodeLookupSql(sessionId: string, tables: OpenCodeStoreTables): string {
+  const v2 = servedV2(`v.id = '${sessionId}'`, tables);
+  return `SELECT * FROM (${tables.v1 ? `${v2}\nUNION ALL\n${servedV1(`s.id = '${sessionId}'`)}` : v2})
+LIMIT 1`;
+}
 
 export interface OpenCodeReaderOptions {
   home?: string;
@@ -172,7 +327,7 @@ function mapSessionRow(row: Record<string, unknown>): VaultSessionEntry | null {
   if (!sessionId) {
     return null;
   }
-  const { model, agent } = parseAssistant(row.last_assistant);
+  const { model, agent } = row.store === "v2" ? v2ModelAndAgent(row) : parseAssistant(row.last_assistant);
   // Prefer the session's real title; fall back to the first user message when
   // the title is absent or OpenCode's placeholder (#5).
   const rawTitle = asString(row.title);
@@ -231,10 +386,16 @@ export async function renameOpenCodeSession(
     return false;
   }
   const { dbPath } = resolveOpencodePaths(options);
+  const root = "UPDATE session SET title = ? WHERE id = ? AND (parent_id IS NULL OR parent_id = '')";
   const writeFn = options.writeSqliteFn ?? writeSqlite;
+  // Chosen from the live schema inside the write's own transaction, so a
+  // migration cannot land between the choice and the UPDATE. A 2.x-served id is
+  // never written: its title is an event-log projection, and the caller's sidecar
+  // holds the name instead.
   const result = await writeFn(
     dbPath,
-    "UPDATE session SET title = ? WHERE id = ? AND (parent_id IS NULL OR parent_id = '')",
+    (tables) =>
+      !tables.has("session") ? undefined : tables.has("session_v2") ? `${root} AND NOT ${V1_SUPERSEDED_LIVE}` : root,
     [name, sessionId],
   );
   return result.status === "ok" && result.changes > 0;
@@ -244,7 +405,7 @@ export async function readOpenCodeSessions(
   options: OpenCodeReaderOptions = {},
   prev?: ReaderListCache,
 ): Promise<ReaderResultWithState> {
-  const { dbPath, readSqliteFn } = resolveOpencodePaths(options);
+  const { dbPath } = resolveOpencodePaths(options);
 
   // Skip the snapshot clone + query when the DB (+ -wal) is unchanged since the
   // cache was written (cache-vault-load D3). Guarded on a non-empty stamp set so
@@ -259,7 +420,19 @@ export async function readOpenCodeSessions(
     };
   }
 
-  const result = await readSqliteFn(dbPath, OPENCODE_SESSION_SQL);
+  // The tables decide the query: a 2.x store may have no 1.x `session` table at all.
+  const read = await withStoreSnapshot(options, dbPath, async (query): Promise<SqliteResult> => {
+    const probe = await query(STORE_TABLES_SQL);
+    if (probe.status !== "ok") {
+      return probe;
+    }
+    const tables = storeTablesOf(probe.rows);
+    if (tables.v2) {
+      return query(openCodeListSql(tables));
+    }
+    return tables.v1 ? query(OPENCODE_SESSION_SQL) : { status: "ok", rows: [] };
+  });
+  const result: SqliteResult = read.status === "ok" ? read.value : { status: read.status, rows: [], error: read.error };
 
   if (result.status === "query-error" || result.status === "db-unreachable") {
     // Cache EMPTY sources so a query-error is retried next refresh, not reused as
@@ -301,9 +474,30 @@ export async function lookupOpenCodeEntry(
   if (!isSafeOpenCodeId(sessionId)) {
     return { status: "absent" };
   }
-  const { dbPath, readSqliteFn } = resolveOpencodePaths(options);
+  const { dbPath } = resolveOpencodePaths(options);
   // `sessionId` is validated to `[A-Za-z0-9_-]+` above, so embedding it is safe.
-  const result = await readSqliteFn(dbPath, `${OPENCODE_SESSION_SELECT} WHERE s.id = '${sessionId}' LIMIT 1`);
+  const read = await withStoreSnapshot(options, dbPath, async (query): Promise<SqliteResult | undefined> => {
+    const probe = await query(STORE_TABLES_SQL);
+    if (probe.status !== "ok") {
+      return probe;
+    }
+    const tables = storeTablesOf(probe.rows);
+    if (!tables.v1 && !tables.v2) {
+      return undefined; // a store with no session table holds no session
+    }
+    return query(
+      tables.v2
+        ? openCodeLookupSql(sessionId, tables)
+        : `${OPENCODE_SESSION_SELECT} WHERE s.id = '${sessionId}' LIMIT 1`,
+    );
+  });
+  if (read.status === "ok" && !read.value) {
+    return { status: "absent" };
+  }
+  const result: SqliteResult =
+    read.status === "ok" && read.value
+      ? read.value
+      : { status: read.status === "ok" ? "query-error" : read.status, rows: [] };
   if (result.status === "ok") {
     if (result.rows.length === 0) {
       return { status: "absent" }; // the query ran and the store has no such row
@@ -350,8 +544,10 @@ function opencodeToolLabel(tool: string, input: Record<string, unknown>): string
     case "read":
     case "edit":
     case "write":
-      return strField(input.filePath) ?? strField(input.file_path);
+      // 2.x names the argument `path`.
+      return strField(input.filePath) ?? strField(input.file_path) ?? strField(input.path);
     case "bash":
+    case "shell":
       return strField(input.command);
     case "grep":
     case "glob":
@@ -439,6 +635,8 @@ export function mapOpencodeRows(
   parts: OcPartRow[],
   limit?: number,
   childStubs: { timestamp: number; item: VaultTimelineItem }[] = [],
+  /** 2.x titles a child with its delegation's description, so only an exact title is evidence. */
+  correlation: { agentFallback: boolean } = { agentFallback: true },
 ): DetailParts {
   const msgs = [...messages].sort((a, b) => a.timeCreated - b.timeCreated);
   const ordered = [...parts].sort((a, b) => a.timeCreated - b.timeCreated);
@@ -634,7 +832,7 @@ export function mapOpencodeRows(
     }
   }
   for (const sub of unmatched) {
-    const at = matchAgent(unclaimed, sub.name);
+    const at = correlation.agentFallback ? matchAgent(unclaimed, sub.name) : -1;
     if (at >= 0) {
       unclaimed.splice(at, 1);
       continue;
@@ -692,19 +890,22 @@ export async function readOpenCodeMessageRecord(
   if (!isSafeOpenCodeId(sessionId) || !isSafeOpenCodeId(msgRef)) {
     return { ok: false, reason: "not-found" };
   }
-  const { dbPath, readSqliteFn } = resolveOpencodePaths(options);
-  // Both ids are validated to `[A-Za-z0-9_-]+` above, so they introduce no
-  // injectable characters into these static queries. Preflight JSON encoding in
-  // SQLite before payload rows cross into the extension host (review B3).
-  const messageWhere = `id = '${msgRef}' AND session_id = '${sessionId}'`;
-  const partWhere = `message_id = '${msgRef}' AND session_id = '${sessionId}'`;
-  const rowJson = "json_object('id', id, 'time_created', time_created, 'data', data)";
-  const result = await readSqliteFn(
-    dbPath,
-    `WITH message_row AS (
-      SELECT ${rowJson} AS row_json FROM message WHERE ${messageWhere} LIMIT 1
+  const { dbPath } = resolveOpencodePaths(options);
+  const read = await withStoreSnapshot(options, dbPath, async (query): Promise<SqliteResult | undefined> => {
+    const served = await servingStore(query, sessionId);
+    if (!served) {
+      return undefined;
+    }
+    const src = served.store === "v2" ? V2_RECORD_SOURCE : V1_RECORD_SOURCE;
+    // Both ids are validated to `[A-Za-z0-9_-]+` above, so they introduce no
+    // injectable characters into these static queries. Preflight JSON encoding in
+    // SQLite before payload rows cross into the extension host (review B3).
+    const messageWhere = `id = '${msgRef}' AND session_id = '${sessionId}'`;
+    const partWhere = `message_id = '${msgRef}' AND session_id = '${sessionId}'`;
+    return query(`WITH message_row AS (
+      SELECT ${src.messageJson} AS row_json FROM ${src.messageTable} WHERE ${messageWhere} LIMIT 1
     ), part_rows AS (
-      SELECT id, time_created, ${rowJson} AS row_json FROM part WHERE ${partWhere}
+      SELECT ${src.partKeys}, ${src.partJson} AS row_json FROM ${src.partTable} WHERE ${partWhere}
     ), record_size AS (
       SELECT
         (SELECT length(CAST(row_json AS BLOB)) FROM message_row)
@@ -717,15 +918,16 @@ export async function readOpenCodeMessageRecord(
           'message', json(message_row.row_json),
           'parts', json(COALESCE((
             SELECT json_group_array(json(row_json)) FROM (
-              SELECT row_json FROM part_rows ORDER BY time_created ASC, id ASC
+              SELECT row_json FROM part_rows ORDER BY ${src.partOrder}
             )
           ), '[]'))
         ) FROM message_row
       ) END AS record_json
     FROM record_size
-    WHERE EXISTS (SELECT 1 FROM message_row)`,
-  );
-  const row = result.status === "ok" ? result.rows[0] : undefined;
+    WHERE EXISTS (SELECT 1 FROM message_row)`);
+  });
+  const result = read.status === "ok" ? read.value : undefined;
+  const row = result?.status === "ok" ? result.rows[0] : undefined;
   if (!row) {
     return { ok: false, reason: "not-found" };
   }
@@ -792,25 +994,63 @@ export async function readOpenCodeDetail(
   // One snapshot for every query: `readSqlite` copies the live DB per call, so
   // independent reads could compare a probe against windows from another version
   // of the database and prove nothing about either.
-  const read = await (options.withSqliteSnapshotFn ?? withPrimarySqliteSnapshot)(dbPath, async (snapshot) => {
+  const v1Sql: OpenCodeDetailSql = {
+    msgHead: msgHeadSql,
+    msgTail: msgTailSql,
+    partHead: partHeadSql,
+    partTail: partTailSql,
+    children: childrenSql,
+    msgProbe: msgProbeSql,
+    partProbe: partProbeSql,
+    childProbe: childProbeSql,
+  };
+  const read = await withStoreSnapshot(options, dbPath, async (query) => {
+    const served = await servingStore(query, sessionId);
+    if (!served) {
+      return undefined;
+    }
+    const { store } = served;
+    const sql = {
+      ...(store === "v2" ? v2DetailSql(sessionId, V2_DETAIL_LIMITS) : v1Sql),
+      ...(served.tables.v1 && served.tables.v2 ? servedChildrenSql(sessionId) : {}),
+    };
     const [msgHeadRes, msgTailRes, partHeadRes, partTailRes, childRes, msgProbeRes, partProbeRes, childProbeRes] =
       await Promise.all([
-        snapshot.query(msgHeadSql),
-        snapshot.query(msgTailSql),
-        snapshot.query(partHeadSql),
-        snapshot.query(partTailSql),
-        snapshot.query(childrenSql),
-        snapshot.query(msgProbeSql),
-        snapshot.query(partProbeSql),
-        snapshot.query(childProbeSql),
+        query(sql.msgHead),
+        query(sql.msgTail),
+        query(sql.partHead),
+        query(sql.partTail),
+        query(sql.children),
+        query(sql.msgProbe),
+        query(sql.partProbe),
+        query(sql.childProbe),
       ]);
-    return { msgHeadRes, msgTailRes, partHeadRes, partTailRes, childRes, msgProbeRes, partProbeRes, childProbeRes };
+    return {
+      store,
+      msgHeadRes,
+      msgTailRes,
+      partHeadRes,
+      partTailRes,
+      childRes,
+      msgProbeRes,
+      partProbeRes,
+      childProbeRes,
+    };
   });
-  if (read.status !== "ok") {
+  if (read.status !== "ok" || !read.value) {
     return null;
   }
-  const { msgHeadRes, msgTailRes, partHeadRes, partTailRes, childRes, msgProbeRes, partProbeRes, childProbeRes } =
-    read.value;
+  const {
+    store,
+    msgHeadRes,
+    msgTailRes,
+    partHeadRes,
+    partTailRes,
+    childRes,
+    msgProbeRes,
+    partProbeRes,
+    childProbeRes,
+  } = read.value;
   if (
     msgHeadRes.status !== "ok" ||
     msgTailRes.status !== "ok" ||
@@ -829,8 +1069,10 @@ export async function readOpenCodeDetail(
   }
   const partRows = dedupeById([...partHeadRes.rows, ...partTailRes.rows]);
 
-  const messages = parseMessageRows(msgRows);
-  const parts = parsePartRows(partRows);
+  const { messages, parts } =
+    store === "v2"
+      ? v2DetailRows(msgRows, partRows)
+      : { messages: parseMessageRows(msgRows), parts: parsePartRows(partRows) };
   // A failed child query is NOT a session with no children. Every other failed
   // query in this read returns null; this one substituted an empty list, and a
   // caller reading the timeline for delegations would report "delegated
@@ -860,7 +1102,9 @@ export async function readOpenCodeDetail(
   const windowTruncated = messageWindowTruncated || partProbeRes.rows.length > 0;
   // Parts, not a detail: the constructor owns `entryId` and the verdict fields,
   // so nothing here carries one for it to have to override.
-  const detail: DetailParts = mapOpencodeRows(messages, parts, limit, childStubs);
+  const detail: DetailParts = mapOpencodeRows(messages, parts, limit, childStubs, {
+    agentFallback: store !== "v2",
+  });
   if (childrenTruncated) {
     // The probe row is proof of a child the bound dropped, so the source
     // supports at least one more than the bound retained. Declaring only what

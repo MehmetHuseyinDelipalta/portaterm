@@ -17,7 +17,7 @@ import {
   summarizeAgentHookRemoval,
 } from "./agentHooks/install/agentHookLifecycle";
 import { ClaudeHookInstaller } from "./agentHooks/install/ClaudeHookInstaller";
-import { installOpenCodePlugin } from "./agentHooks/opencodeConfigDir";
+import { installOpenCodePlugin, openCodeTerminalEnvironment } from "./agentHooks/opencodeConfigDir";
 import { ReportedSessions } from "./agentHooks/reportedSessions";
 import { BROADCAST_COMMAND_IDS, createBroadcastCommands } from "./commands/broadcastCommands";
 import { CLOSE_COMMAND_IDS, createCloseCommands } from "./commands/closeCommands";
@@ -648,7 +648,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       ),
     setContributor: (contributor) =>
       sessionManager.setAgentHookContributor(
-        contributor === undefined ? undefined : withHookEnvironment(contributor, () => opencodeEnvironment),
+        contributor === undefined
+          ? undefined
+          : withHookEnvironment(contributor, () => openCodeTerminalEnvironment(opencodeEnvironment)),
       ),
     onWarning: (agent, operation, reason) => {
       if (operation === "runtime") {
