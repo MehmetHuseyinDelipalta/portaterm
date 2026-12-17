@@ -255,7 +255,9 @@ describe("readCodexDetail against one snapshot of a real store", () => {
     expect(children).toHaveLength(500);
     expect(children).not.toContain("codex:kid-0000"); // the least recently updated
     const threadRowQueries = snapshots.queries.filter((q) => q.sql.includes("WHERE archived = 0"));
-    expect(threadRowQueries.map((q) => q.ids.length)).toEqual([500]);
+    // The first rung asks for `name`/`history_mode`, which this older schema lacks,
+    // and fails before returning a row; the next one carries the limit.
+    expect(threadRowQueries.map((q) => q.ids.length)).toEqual([0, 500]);
     // The edge query is only ids, all of them: a limit there could keep another subset.
     expect(snapshots.queries.find((q) => q.sql.startsWith("SELECT child_thread_id"))?.ids).toHaveLength(501);
   });

@@ -9,6 +9,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readLastActivityLine } from "../vault/readers/lastActivity";
 import { createSessionPreviewService, type PreviewEntry, type PreviewLookup } from "./sessionPreviewService";
@@ -1177,5 +1178,18 @@ describe("what the cap holds, and what reading keeps", () => {
     await svc.preview("codex:d1");
 
     expect(svc.line("codex:d0")).toBeUndefined();
+  });
+});
+
+describe("a Codex session whose rollout codex has compressed", () => {
+  it("previews the .zst file beside the plain name the index still holds", async () => {
+    const id = "019ceab2-21cf-74d1-865a-c1762280000a";
+    const plain = path.join(sessionsDir, `rollout-2026-03-14T11-54-28-${id}.jsonl`);
+    await fs.writeFile(`${plain}.zst`, zlib.zstdCompressSync(Buffer.from(`${codexEvent("a week-old answer")}\n`)));
+
+    const svc = service({ [`codex:${id}`]: { agent: "codex", sessionId: id, sessionPath: plain } });
+
+    expect(await svc.preview(`codex:${id}`)).toBe("a week-old answer");
+    expect(reads).toEqual([`${plain}.zst`]);
   });
 });

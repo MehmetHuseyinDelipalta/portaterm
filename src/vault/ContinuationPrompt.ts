@@ -88,6 +88,10 @@ export function buildContinuationPrompt(entry: VaultSessionEntry, request: Conti
       `${fenceFor(entry.sessionPath)}text`,
       entry.sessionPath,
       fenceFor(entry.sessionPath),
+      // Codex compresses a rollout idle for a week; read as text it is noise.
+      ...(entry.sessionPath.endsWith(".zst")
+        ? ["The file is compressed with zstd: decompress it to read it, for example with `zstd -dc` on that path."]
+        : []),
       ...(anchor ? [anchor] : []),
       // The session did not stop at the anchoring reply — it ran on. Naming that
       // explicitly is what stops the reader re-doing work that already exists.

@@ -165,3 +165,31 @@ describe("buildContinuationPrompt — anchoring", () => {
     expect(prompt).not.toMatch(/uuid/i);
   });
 });
+
+describe("a compressed Codex transcript in the handoff", () => {
+  const codex = (sessionPath: string) => entry({ id: "codex:t1", agent: "codex", sessionId: "t1", sessionPath });
+
+  it("says the file is zstd-compressed and how to read it, right after the path", () => {
+    const prompt =
+      buildContinuationPrompt(codex("/store/rollout-t1.jsonl.zst"), {
+        instruction: "carry on",
+        confirmIntent: false,
+        anchorRef: "#7",
+      }) ?? "";
+    const lines = prompt.split("\n");
+    const at = lines.indexOf("/store/rollout-t1.jsonl.zst");
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at + 2]).toBe(
+      "The file is compressed with zstd: decompress it to read it, for example with `zstd -dc` on that path.",
+    );
+    expect(prompt).toContain("Do not modify or delete the transcript.");
+  });
+
+  it("says nothing about compression for a plain transcript", () => {
+    const prompt = buildContinuationPrompt(codex("/store/rollout-t1.jsonl"), {
+      instruction: "carry on",
+      confirmIntent: false,
+    });
+    expect(prompt).not.toMatch(/zstd/);
+  });
+});

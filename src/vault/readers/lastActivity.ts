@@ -12,7 +12,9 @@
 
 import * as fs from "node:fs/promises";
 import { boundedPreview } from "../preview";
+import { codexEventMessage } from "./codexMessage";
 import { extractText } from "./detail";
+import { streamJsonlLines, ZSTD_SUFFIX } from "./jsonlStream";
 import { classifyUserRecord } from "./userRecord";
 
 /** Transcript formats this reader covers. SQLite-backed sources have no path to give it. */
@@ -46,6 +48,9 @@ export async function readLastActivityLine(
    *  test can stand to reproduce one (round-2 S2-R2). */
   open: (p: string) => Promise<fs.FileHandle> = (p) => fs.open(p, "r"),
 ): Promise<string | null> {
+  if (transcriptPath.endsWith(ZSTD_SUFFIX)) {
+    return readCompressedLastActivity(transcriptPath, format);
+  }
   let handle: fs.FileHandle | undefined;
   try {
     handle = await open(transcriptPath);
@@ -88,6 +93,29 @@ export async function readLastActivityLine(
   } finally {
     await handle?.close().catch(() => undefined);
   }
+}
+
+/**
+ * A compressed transcript has no tail to seek to, so it is read through from the
+ * head, keeping the last usable record. Codex compresses only a rollout idle for a
+ * week, and the caller reads again only when the file changes, so this runs once.
+ * A record over the window cap is passed over, as the tail walk would give up on it.
+ */
+async function readCompressedLastActivity(transcriptPath: string, format: LastActivityFormat): Promise<string | null> {
+  const usable = format === "claude" ? claudeActivity : codexActivity;
+  let last: string | undefined;
+  try {
+    for await (const { line } of streamJsonlLines(transcriptPath)) {
+      if (Buffer.byteLength(line) > MAX_WINDOW_BYTES) {
+        last = undefined;
+        continue;
+      }
+      last = usableText(line, usable) ?? last;
+    }
+  } catch {
+    return null;
+  }
+  return last === undefined ? null : boundedPreview(last);
 }
 
 function usableText(
@@ -136,8 +164,8 @@ function claudeActivity(rec: Record<string, unknown>): string | undefined {
 }
 
 /**
- * An `event_msg` whose payload is a `user_message` or `agent_message` — the same
- * rule the Codex classifier applies (`codexReader.ts` § classifyCodexRolloutEvents).
+ * An `event_msg` carrying a message in either rollout format — the same rule the
+ * Codex classifier applies (`codexMessage.ts` § codexEventMessage).
  */
 function codexActivity(rec: Record<string, unknown>): string | undefined {
   if (rec.type !== "event_msg") {
@@ -147,9 +175,5 @@ function codexActivity(rec: Record<string, unknown>): string | undefined {
   if (!payload || typeof payload !== "object") {
     return undefined;
   }
-  const { type, message } = payload as { type?: unknown; message?: unknown };
-  if (type !== "user_message" && type !== "agent_message") {
-    return undefined;
-  }
-  return typeof message === "string" ? message : undefined;
+  return codexEventMessage(payload as Record<string, unknown>)?.text;
 }
