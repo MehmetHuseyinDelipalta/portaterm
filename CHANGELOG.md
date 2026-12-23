@@ -7,6 +7,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.54.0] — 2026-12-23
+
+### Added
+
+- **OpenCode 2 sessions in the AI Vault.** OpenCode 2 keeps its sessions in new tables, so the Vault listed none of them. It now lists them and previews their messages, tools, edits, token use and cost, and a single message's record opens as before. A session carried over from 1.x during the upgrade is listed once. Renaming a 2.x session from the Vault keeps the new name in Portaterm without writing to OpenCode's store.
+- **Antigravity sessions in the AI Vault.** The Vault lists conversations from Antigravity's CLI (`agy`) and from the Antigravity IDE, each with a CLI or IDE badge, and previews their messages, thinking, tool calls, questions (`ask_question`), sub-agents and token use from the conversation's transcript. A conversation the CLI saved itself resumes with `agy --resume`. The IDE's conversations, including the ones the CLI's index also lists, cannot be resumed but can be continued in a new session. Continue in New Session points the new agent at the transcript line it continues from, and Reveal in Finder and Copy File Path use the transcript. With `agy` installed, Antigravity also gets a start button beside the tab bar's **+**.
+
+### Fixed
+
+- **Resume and Continue work with OpenCode 2.** Portaterm checks which OpenCode is installed, and on 2.x it leaves out the `-m` and `--agent` flags that 2.x rejects; a resumed 2.x session keeps the model and agent it stored itself. On 1.x, or when the version can't be read, launches are unchanged.
+- **OpenCode 2 keeps your own configuration in Portaterm terminals.** With `portaterm.opencode.hooks.enabled` on, terminals got `OPENCODE_CONFIG_DIR` pointing at Portaterm's plugin folder. OpenCode 2 reads that folder instead of `~/.config/opencode`, not beside it, so your own configuration was ignored. The variable is no longer set when 2.x is installed, which leaves OpenCode session reporting unavailable on 2.x for now.
+- **Archived OpenCode sessions no longer appear in the Vault**, on 1.x and 2.x.
+- **Continuing a Claude session keeps its Auto or Don't ask mode.** Claude Code 2.1.283 and later start sessions in `auto`, which Continue in New Session did not offer, so the new session started in Ask for permission. The dialog now offers **Auto** and **Don't ask**, and selects the mode the session was running in. A session Claude records as `manual` resumes and continues under `default`, the same mode under the name older CLIs accept.
+- **Codex sessions from codex-cli 0.153 and later show their messages.** Newer Codex records messages in a different form, so the Vault preview, the agent row's last line, Raw copy and the message a Continue quotes were empty. Codex's own copies of the same messages are not shown twice.
+- **Codex sessions idle for a week show their messages.** Codex compresses those to `.jsonl.zst`, which the Vault could not read. It now reads them, and Reveal in Finder, Copy File Path and Continue in New Session use the compressed file instead of the name Codex no longer has. A session continued from one is told the transcript is zstd-compressed.
+- **Resume and Continue work with current Codex permission values.** Newer Codex removed `-a untrusted`, so **Read only** now starts with `-a on-request`. Resume no longer passes an approval value Codex rejects, such as a retired one or a per-rule policy, and a session with sandboxing turned off resumes with full access.
+- **The Codex list matches Codex's own.** A thread you named in Codex shows that name instead of its first prompt, side chats attached to a thread are hidden, and a thread you reverted is listed once, from its newest transcript.
+- **Cursor's CLI/IDE badge stays visible on long titles.** The badge sat inside the title, so a long title's ellipsis cut it off first and hid whether a Cursor row can be resumed. It now sits beside the title and keeps its width.
+- **A Cursor pane restored after Cursor switched to Grok Build no longer starts Grok.** Cursor's `update --channel grok` points `agent` and `cursor-agent` at Grok Build, so a restored Cursor pane re-ran its resume through Grok under the Cursor label. On reload Portaterm now checks that the executable answers as Cursor, with a dated `--version` as well as its help. A pane it cannot verify comes back as your normal shell, and the Vault no longer marks its session as open. Other agents' panes are not checked.
+- **Resuming a Cursor session explains a switch to Grok Build.** When `~/.cursor/grok-switch.json` records an active switch, the not-found error says so and names the previous `cursor-agent` to run with `update --channel cursor`, since the `agent` on your PATH is now Grok's.
+
 ## [0.53.0] — 2026-12-14
 
 ### Added

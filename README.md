@@ -4,7 +4,7 @@
 
 **A real terminal you can put anywhere in VS Code or Cursor — and a home base for your AI coding agents.**
 
-Sidebar, secondary sidebar, bottom panel, or an editor tab. Split it, tab it, theme it. Then preview and continue **Claude Code · Codex · OpenCode · Cursor Agent CLI · Cursor IDE** history, resume compatible CLI chats, open file paths straight from agent output, and keep your shell alive across reloads.
+Sidebar, secondary sidebar, bottom panel, or an editor tab. Split it, tab it, theme it. Then preview and continue **Claude Code · Codex · OpenCode · Cursor Agent CLI · Cursor IDE · Antigravity** history, resume compatible CLI chats, open file paths straight from agent output, and keep your shell alive across reloads.
 
 🌐 **Website:** [portaterm.mhd.dev](https://portaterm.mhd.dev/)
 
@@ -36,7 +36,7 @@ Portaterm uses its own extension ID (`mhd.portaterm`) and settings namespace (`p
 ## At a glance
 
 - 🧭 **Put the terminal anywhere** — sidebar, secondary sidebar, bottom panel, or editor tab
-- 🤖 **AI Coding Vault** — preview Claude Code / Codex / OpenCode / Cursor CLI / Cursor IDE history, with CLI-only Cursor Resume and provider-supported continuation
+- 🤖 **AI Coding Vault** — preview Claude Code / Codex / OpenCode / Cursor CLI / Cursor IDE / Antigravity history, with CLI-only Cursor and Antigravity Resume and provider-supported continuation
 - 🔗 **AI-CLI-aware** — clickable paths, file hover previews, and pasted-image previews in agent output
 - 🪟 **Tabs + recursive split panes** with drag-to-resize, pane zoom, broadcast input to type into every pane at once, and a color and icon per tab
 - ♻️ **Survives reloads & restarts** — scrollback, names, cwd, and layout restore
@@ -47,16 +47,16 @@ Portaterm uses its own extension ID (`mhd.portaterm`) and settings namespace (`p
 
 ## 🤖 AI Coding Vault
 
-Claude Code, Codex, OpenCode, and Cursor Agent all keep local session data in different places — easy to lose track of across tools and folders. **AI Vault surfaces them in one panel, with each tool's supported actions and detail level.**
+Claude Code, Codex, OpenCode, Cursor Agent, and Antigravity all keep local session data in different places — easy to lose track of across tools and folders. **AI Vault surfaces them in one panel, with each tool's supported actions and detail level.**
 
 ![AI Vault panel](images/ai-vault.png)
 
-- **Preview first, then choose an action** — click, Enter, or Space opens every supported row preview; double-click a resumable row to resume it straight away. Resume Claude Code / Codex / OpenCode sessions; Cursor Resume is an explicit action available only for validated CLI chats. Cursor IDE and project-mirror entries are non-resumable.
-- **Group your way** — **Recent**, **Agent**, or **Folder** grouping (persisted), with Claude / Codex / OpenCode / Cursor identity and per-agent accents. A session running in a pinned tab is pinned to the top of its group, followed by your starred sessions.
+- **Preview first, then choose an action** — click, Enter, or Space opens every supported row preview; double-click a resumable row to resume it straight away. Resume Claude Code / Codex / OpenCode sessions; Cursor Resume is an explicit action available only for validated CLI chats. Cursor IDE and project-mirror entries are non-resumable. Antigravity Resume (`agy --resume`) is offered only for conversations the CLI saved itself; Antigravity IDE conversations are non-resumable.
+- **Group your way** — **Recent**, **Agent**, or **Folder** grouping (persisted), with Claude / Codex / OpenCode / Cursor / Antigravity identity and per-agent accents. A session running in a pinned tab is pinned to the top of its group, followed by your starred sessions.
 - **Start an agent from its group** — in **Agent** grouping, hover an agent's header and click **+** to start a new session of that agent in the workspace root with its default permission mode — in the active tab if it is a fresh shell nobody has typed into, otherwise in a new tab. Shown only for agents installed on this machine.
 - **See what's already open** — a session that a terminal pane is running carries a **Tab** mark and moves to the top of its group, right after pinned and starred sessions. **Resume** brings that tab forward instead of starting a second agent on the same conversation. The mark names what the agent is doing in its own colour — `running`, `approve`, `answer`, or `done` when it finished while you were elsewhere — matching the tab's status dot.
 - **Match a row to its tab** — a session whose tab you gave a color or icon wears them in the list: the color as a stripe down the row's left edge, the icon ahead of the title. They stay with the session after the tab closes, and **Resume** opens its new tab wearing them again.
-- **Rename once** — renaming a session in the Vault renames the open tab running it, and renaming the tab renames the session. OpenCode and Codex keep the name in their own store.
+- **Rename once** — renaming a session in the Vault renames the open tab running it, and renaming the tab renames the session. Codex and OpenCode 1.x keep the name in their own store; for OpenCode 2 sessions Portaterm keeps it.
 - **Star and tag what matters** — star a session from its row (hover), its right-click menu, or the preview header; unlike a tab pin, a star stays when the tab closes and across restarts, and starred sessions lead their group. **Edit Tags…** on the right-click menu picks from the tags you already use or adds new ones; tags show as `#tag` chips on the row. Stars and tags are kept by Portaterm, never written into an agent's files.
 - **Find it fast** — client-side search over titles, your renames, folders, agents and tags (type `#tag` to match tags only, or click a row's chip), plus a **Starred only** toggle and a **"This folder only"** filter, on by default, scoped to the focused terminal's working directory. When that folder has no sessions, **Show all sessions** turns the filter off.
 - **Settings one click away** — the gear next to search opens VS Code's Settings filtered to Portaterm.
@@ -67,14 +67,14 @@ Claude Code, Codex, OpenCode, and Cursor Agent all keep local session data in di
 
 ### Session preview
 
-Activate a supported transcript row to open a movable, content-rich floating preview — without leaving your terminal. Cursor CLI and IDE rows follow the same click / Enter / Space preview contract as Claude Code, Codex, and OpenCode; Resume remains a separate CLI-only action.
+Activate a supported transcript row to open a movable, content-rich floating preview — without leaving your terminal. Cursor and Antigravity CLI and IDE rows follow the same click / Enter / Space preview contract as Claude Code, Codex, and OpenCode; Resume remains a separate CLI-only action.
 
 ![Session preview](images/session-preview.png)
 
 - **The whole story** — first prompt, a recent-activity timeline of tool and sub-agent steps, the latest assistant message, and activity stats (messages · tokens · cost · tools · sub-agents).
 - **Where the tokens went** — the token count is everything the session sent and received. Hover it for a per-model breakdown (input, cache read, cache write, output) and cost, where the agent records one: Claude Code's own figure (subagents included) and OpenCode's. Hover the tool count to see which tools ran, and how often.
 - **Nested sub-agents** — spawned sub-agents render as highlighted, accent-bordered blocks with an `agent` badge, including Codex sub-agent threads nested under their parent.
-- **Questions & answers** — when a session uses the ask-the-user tool (Claude Code's `AskUserQuestion`, OpenCode's `question`, Codex's `request_user_input`), the preview shows the question, your choice, and a click-to-expand list of every option.
+- **Questions & answers** — when a session uses the ask-the-user tool (Claude Code's `AskUserQuestion`, OpenCode's `question`, Codex's `request_user_input`, Antigravity's `ask_question`), the preview shows the question, your choice, and a click-to-expand list of every option.
 - **Export as Markdown** — the export button in the preview header, or **Export as Markdown…** on a row's context menu, writes the session's timeline to a `.md` file you can share with your team or paste into a PR description: a details table, then each message, with tool calls as lists and reasoning and sub-agent work in collapsed `<details>` blocks. Afterwards, open the file or copy the same Markdown.
 - **Stays put** — remembers its size, position, and maximized state across reloads and restarts; drag the header to move it; a transient ↑ / ↓ control appears while scrolling.
 - **Cursor source-aware previews** — `CLI` and `IDE` rows are labeled in the list and preview. Compatible CLI `store.db` graphs, project JSONL mirrors/fallbacks, and supported IDE Composer records render normalized bounded timelines; incompatible data falls back to metadata only. Raw-message copying and Cursor fork remain unavailable.
@@ -99,7 +99,7 @@ Running an agent in the terminal floods it with file paths, diffs, and image att
 - **Clickable file paths** — paths in terminal output are underlined and open in the editor on click, jumping to the parsed line/column. Understands `src/foo.ts:42:7`, line ranges, Python tracebacks, Windows paths, `file://` URIs, and Claude/Codex CLI line-wrapping (`Read(/abs/path · lines 180-299)`).
 - **Hover to preview** — hover any path for a syntax-highlighted (Shiki) preview with line numbers and markdown rendering; the target line scrolls into view. A trust-policy gate keeps dotfiles and sensitive folders from auto-previewing — press `Cmd`/`Ctrl` to override for one file.
 - **Pasted-image previews** — paste an image into Claude Code / Codex / OpenCode and the CLI shows a `[Image #N]` placeholder; hover it to see the image you actually attached. Captured locally at paste time — nothing is sent anywhere.
-- **Start an agent in one click** — next to the tab bar's **+**, each AI agent installed on this machine (Claude Code, Codex, OpenCode, Cursor Agent) has its own button. A click starts a new session of that agent where **+** would open a terminal — the workspace root, or the worktree of the tab you are in — with the agent's default permission mode, in the active tab if it is a fresh shell nobody has typed into, otherwise in a new tab. In a narrow view the buttons fold into one **▾** menu. Editor-tab terminals show none.
+- **Start an agent in one click** — next to the tab bar's **+**, each AI agent installed on this machine (Claude Code, Codex, OpenCode, Cursor Agent, Antigravity) has its own button. A click starts a new session of that agent where **+** would open a terminal — the workspace root, or the worktree of the tab you are in — with the agent's default permission mode, in the active tab if it is a fresh shell nobody has typed into, otherwise in a new tab. In a narrow view the buttons fold into one **▾** menu. Editor-tab terminals show none.
 
 ## 🪟 Put it anywhere
 
