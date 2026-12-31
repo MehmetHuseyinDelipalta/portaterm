@@ -7,6 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.55.0] — 2026-12-31
+
+### Changed
+
+- **Tabs have a maximum width.** A tab grew with its name, so one long agent session title could take a third of the bar. Tabs now stop at 180px, and a longer name is shortened from its end, so its start stays readable. Hover the tab to see the whole name, also when it is cut by the edge of the bar or by the **+N** mark. Renaming a tab still shows its full name in the box, as far as the bar has room.
+- **A tab's marks explain themselves in the same popup.** The status dot and the pin, broadcast and zoom marks used the system tooltip. They now use Portaterm's own, so pointing at one swaps the tab's name for what the mark means instead of opening a second popup.
+
 ## [0.54.0] — 2026-12-23
 
 ### Added
