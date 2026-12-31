@@ -1230,7 +1230,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           ? undefined
           : { agent: report.agent, entryId: formatEntryId(report.agent, report.sessionId) };
       },
-      listSessions: async () => (await vaultService.list()).entries,
+      listSessions: async (agent) => (await vaultService.list(agent)).entries,
     }),
   );
 

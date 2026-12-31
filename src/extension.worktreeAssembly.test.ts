@@ -28,7 +28,7 @@ import type {
   WorktreeProvisionResultMessage,
 } from "./types/messages";
 import type { HeldRegularFilePool } from "./utils/heldRegularFile";
-import type { VaultSessionEntry } from "./vault/types";
+import type { VaultAgentId, VaultSessionEntry } from "./vault/types";
 import type { CreateSessionOptions } from "./vault/VaultLauncher";
 import { createMessageRouter, type MessageHandlers } from "./webview/messaging/MessageRouter";
 import { WorktreeController } from "./webview/worktree/WorktreeController";
@@ -547,6 +547,11 @@ vi.mock("./worktree/presenceProjector", async (importOriginal) => {
 vi.mock("./vault/VaultService", async (importOriginal) => {
   const real = await importOriginal<typeof import("./vault/VaultService")>();
   class AssemblyVaultService extends real.VaultService {
+    async list(...args: Parameters<InstanceType<typeof real.VaultService>["list"]>) {
+      vaultLists.push(args[0]);
+      const result = await super.list(...args);
+      return args[0] === "codex" ? { ...result, entries: [CODEX_ENTRY] } : result;
+    }
     async getLaunchTarget(entryId: string) {
       if (entryId !== STORED_ENTRY.id) {
         return null;
@@ -586,6 +591,18 @@ const STORED_ENTRY: VaultSessionEntry = {
   flags: {},
   canResume: true,
 };
+
+/** The session codex recorded in the linked worktree, which no pane reports. */
+const CODEX_ENTRY: VaultSessionEntry = {
+  ...STORED_ENTRY,
+  id: "codex:sess-dir",
+  agent: "codex",
+  sessionId: "sess-dir",
+  cwd: LINKED,
+};
+
+/** The agent each uncached vault read was asked for; `undefined` is every store. */
+const vaultLists: Array<VaultAgentId | undefined> = [];
 
 /** One entry per call of the session registry reader, so a second scan is visible. */
 const registryReads: number[] = [];
@@ -1798,6 +1815,26 @@ describe("the routing activate installs between a hook turn and a projected row"
       },
     };
   }
+
+  it("matches a codex pane to its directory's session by reading codex's store alone", async () => {
+    await assemble();
+    await settle();
+    vaultLists.length = 0;
+    captured.paneEvidence?.create("pane-codex", {
+      viewId: "sidebar",
+      cwd: LINKED,
+      ptyPid: 4242,
+      shell: "codex",
+      isAgentLaunch: true,
+    });
+    await captured.host?.mutationBindings().forceRebuild(REPO_ID);
+    await settleUntil(
+      () => captured.projection?.rowsByWorktreeId[LINKED]?.[0]?.entryId === CODEX_ENTRY.id,
+      "the pane to be matched",
+    );
+
+    expect(new Set(vaultLists)).toEqual(new Set(["codex"]));
+  });
 
   it("[I6] stamps no finish for a session boundary, though the pane does read idle", async () => {
     const p = await pipeline();

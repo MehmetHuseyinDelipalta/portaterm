@@ -29,7 +29,10 @@ function pane(over: Partial<Pane> & { paneId: string }): Pane {
   return { exited: false, cwd: WT, ...over };
 }
 
-function makeProjector(initial: Pane[] = [], over: { previewBudget?: number } = {}) {
+function makeProjector(
+  initial: Pane[] = [],
+  over: { previewBudget?: number; normalize?: PresenceProjectorDeps["normalize"] } = {},
+) {
   const panes = [...initial];
   const activity = new Map<string, { activity: PaneActivity; rule: ActivityRule }>();
   let lookup: (paneId: string) => SessionLookup = () => ({ kind: "absent" });
@@ -64,7 +67,7 @@ function makeProjector(initial: Pane[] = [], over: { previewBudget?: number } = 
         },
       };
     },
-    normalize: (p) => p,
+    normalize: over.normalize ?? ((p) => p),
     sessionTitle: (entryId) => (vaultTitle ? vaultTitle(entryId) : Promise.resolve(undefined)),
     sessionPreviews: {
       preview: (entryId: string) => (vaultPreview ? vaultPreview(entryId) : Promise.resolve(undefined)),
@@ -1005,6 +1008,32 @@ describe("a pane whose agent keeps no PID registry", () => {
 
     expect(row.entryId).toBeUndefined();
     expect(row.title).toBe("opencode");
+  });
+
+  it("asks for the directory the way worktrees are compared, not as the shell spelled it", async () => {
+    const asked: string[] = [];
+    const h = makeProjector([pane({ paneId: "a", title: "opencode", cwd: `${WT}/` })], {
+      normalize: (p) => p.replace(/\/$/, ""),
+    });
+    h.setVaultUnderCwd(async (_agent, cwd) => {
+      asked.push(cwd);
+      return undefined;
+    });
+
+    await h.projector.project([WT]);
+
+    expect(asked).toEqual([WT]);
+  });
+
+  it("keeps a session resolution already named instead of guessing from the directory", async () => {
+    const h = makeProjector([pane({ paneId: "a", title: "codex" })]);
+    h.setLookup(() => ({ kind: "resolved", agent: "codex", sessionId: "s9", evidence: "process" }));
+    h.setVaultUnderCwd(async () => "codex:stale");
+
+    const [row] = (await h.projector.project([WT])).rowsByWorktreeId[WT];
+
+    expect(row.entryId).toBe("codex:s9");
+    expect(h.counts().underCwdCalls).toBe(0);
   });
 
   it("does not scan every vault store for Claude, whose registry owns session lookup", async () => {
