@@ -952,7 +952,8 @@ export class SnapshotPersistence {
     // Step 1 — Eviction (age, size, count). Drop expired entries first so we
     // don't load their buffer files.
     const initial: SessionSnapshotsIndex = { version: 1, entries: incoming };
-    const { kept } = evictIndex(initial, now);
+    const { kept, dropped } = evictIndex(initial, now);
+    const evicted = new Set(dropped);
     const indexAfterEviction = { ...kept.entries };
 
     // Step 2 — Load buffer file for each surviving entry. Drop entries with
@@ -977,7 +978,9 @@ export class SnapshotPersistence {
     // discarded, not recovered. See round-1 W1.
     if (!indexCorrupted) {
       for (const sessionId of this.storage.listBufferFiles()) {
-        if (indexAfterEviction[sessionId]) {
+        // An evicted buffer is still on disk here, but it is not an orphan:
+        // rebuilding it would bring an expired session back as a live one.
+        if (indexAfterEviction[sessionId] || evicted.has(sessionId)) {
           continue;
         }
         let buf: string | null;
