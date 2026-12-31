@@ -4682,6 +4682,159 @@ describe("worktree segment", () => {
     return el;
   }
 
+  function withSessions(view: "worktree" | "sessions") {
+    const host = createHost();
+    const postMessage = vi.fn();
+    const panel = new VaultPanel({
+      host,
+      postMessage,
+      worktreeBody: worktreeBody(),
+      getInitialView: () => view,
+      getInitialCollapsed: () => false,
+    });
+    const list = host.querySelector<HTMLElement>(".vault-list");
+    if (!list) {
+      throw new Error("the panel has no list");
+    }
+    return { host, panel, postMessage, list };
+  }
+
+  it("builds no row while Worktree shows, then paints the latest push and search once", () => {
+    const { host, panel, list } = withSessions("sessions");
+    const a = entry({ modified: 1 });
+    const b = entry({ id: "claude:b", title: "other", modified: 2 });
+    panel.render(result([a, b]));
+    panel.setView("worktree");
+    const rebuild = vi.spyOn(list, "replaceChildren");
+    const body = host.querySelector<HTMLElement>(".vault-body");
+    if (!body) {
+      throw new Error("the panel has no body");
+    }
+    body.scrollTop = 45;
+
+    panel.render(result([a, { ...b, title: "other, renamed" }]));
+    vi.useFakeTimers();
+    const input = host.querySelector<HTMLInputElement>(".vault-search-input");
+    if (!input) {
+      throw new Error("the panel has no search field");
+    }
+    input.value = "hello";
+    input.dispatchEvent(new Event("input"));
+    vi.runAllTimers();
+    vi.useRealTimers();
+    panel.setPinnedEntryIds([a.id]);
+    panel.setOpenEntryIds([a.id]);
+    panel.render(result([{ ...a, title: "hello again", modified: 3 }, b]));
+    expect(rebuild).not.toHaveBeenCalled();
+
+    panel.setView("sessions");
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(body.scrollTop).toBe(45);
+    const rows = [...list.querySelectorAll<HTMLElement>(".vault-row")];
+    expect(rows.map((r) => r.querySelector(".vault-row-title")?.textContent)).toEqual(["hello again"]);
+    expect(rows[0].classList.contains("is-fresh")).toBe(true);
+
+    // Nothing is owed any more, so swapping the bodies back and forth is free.
+    panel.setView("worktree");
+    panel.setView("sessions");
+    expect(rebuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not flash a list first received while Worktree was showing", () => {
+    const { panel, list } = withSessions("worktree");
+    panel.render(result([entry({ modified: 1 })]));
+    expect(list.childElementCount).toBe(0);
+    panel.setView("sessions");
+    expect(list.querySelectorAll(".vault-row")).toHaveLength(1);
+    expect(list.querySelector(".is-fresh")).toBeNull();
+  });
+
+  it("keeps the flash an unchanged push arrives after", () => {
+    const { panel, list } = withSessions("worktree");
+    panel.render(result([entry({ modified: 1 })]));
+    const updated = result([entry({ modified: 2 })]);
+    panel.render(updated);
+    panel.render(updated);
+    panel.setView("sessions");
+    expect(list.querySelector(".vault-row.is-fresh")).not.toBeNull();
+  });
+
+  it("scopes the owed paint to the folder the terminal is in when Sessions comes back", () => {
+    const host = createHost();
+    let cwd = "/work/repo";
+    const panel = new VaultPanel({
+      host,
+      postMessage: () => {},
+      worktreeBody: worktreeBody(),
+      getInitialView: () => "worktree",
+      getInitialCollapsed: () => false,
+      getContextCwd: () => cwd,
+    });
+    panel.setFolderOnly(true);
+    panel.render(result([entry(), entry({ id: "claude:b", title: "elsewhere", cwd: "/work/other" })]));
+    cwd = "/work/other";
+    panel.setView("sessions");
+    const titles = [...host.querySelectorAll(".vault-row-title")].map((t) => t.textContent);
+    expect(titles).toEqual(["elsewhere"]);
+  });
+
+  it("opens and refreshes a preview from Worktree, then marks its row when Sessions is painted", () => {
+    const { panel, list } = withSessions("worktree");
+    const entries = Array.from({ length: 11 }, (_, i) =>
+      entry({ id: `claude:${i}`, title: `t${i}`, modified: 11 - i }),
+    );
+    expect(panel.openPreviewById(entries[1].id)).toBe(false);
+    panel.render(result(entries));
+    const card = () => document.querySelector<HTMLElement>(".vault-preview.is-open");
+    const title = () => card()?.querySelector(".vault-preview-title")?.textContent;
+    expect(title()).toBe("t1");
+    const place = () => [card()?.style.left, card()?.style.top];
+    const first = place();
+    expect(first[0]).not.toBe("");
+    // The eleventh session has no row in the capped list; it opens in the same place.
+    panel.openPreviewById(entries[10].id);
+    expect(title()).toBe("t10");
+    expect(place()).toEqual(first);
+
+    panel.openPreviewById(entries[1].id);
+    panel.render(result([entries[0], { ...entries[1], customName: "renamed" }, ...entries.slice(2)]));
+    expect(title()).toBe("renamed");
+    expect(list.childElementCount).toBe(0);
+    panel.setView("sessions");
+    expect(list.querySelector<HTMLElement>('.vault-row[aria-selected="true"]')?.dataset.entryId).toBe(entries[1].id);
+  });
+
+  it("anchors a preview opened from Sessions to its own row", () => {
+    const { panel, list } = withSessions("sessions");
+    panel.render(result([entry()]));
+    const row = list.querySelector<HTMLElement>(".vault-row");
+    if (!row) {
+      throw new Error("the entry has no row");
+    }
+    const measured = vi.spyOn(row, "getBoundingClientRect");
+    panel.openPreviewById(entry().id);
+    expect(measured).toHaveBeenCalled();
+  });
+
+  it("paints what arrived during a cancelled rename once Sessions returns", () => {
+    const { host, panel, postMessage, list } = withSessions("sessions");
+    panel.render(result([entry()]));
+    const row = list.querySelector<HTMLElement>(".vault-row");
+    row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    [...document.querySelectorAll<HTMLButtonElement>(".vault-context-menu button")]
+      .find((button) => button.textContent === "Rename")
+      ?.click();
+    const input = row?.querySelector<HTMLInputElement>(".vault-row-rename-input");
+    expect(input).toBeTruthy();
+    panel.setView("worktree");
+    panel.render(result([entry({ title: "from host" })]));
+    expect(input?.isConnected).toBe(true);
+    input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "vaultRenameSession" }));
+    panel.setView("sessions");
+    expect(host.querySelector(".vault-row-title")?.textContent).toBe("from host");
+  });
+
   it("offers each toolbar control only in the body it acts on", () => {
     const host = createHost();
     const panel = new VaultPanel({

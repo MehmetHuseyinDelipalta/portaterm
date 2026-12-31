@@ -219,19 +219,22 @@ export class VaultPanel {
   /** A host-resolved preview waiting for the list that holds its entry (B1). */
   private pendingPreviewId: string | null = null;
   private readonly actionsAvailable: boolean;
-  /** Signature of the entries last painted to the DOM. A response whose signature
-   *  matches skips the re-render (cache-vault-load D6) so the cache→fresh refresh
-   *  is invisible when nothing changed, preserving an open preview + scroll. */
+  /** Signature of the list last rendered, painted or still owed. A response whose
+   *  signature matches skips the re-render (cache-vault-load D6) so the cache→fresh
+   *  refresh is invisible when nothing changed, preserving an open preview + scroll. */
   private lastRenderSig: string | null = null;
-  /** Per-entry `modified` snapshot from the last painted render. A row whose
+  /** Per-entry `modified` snapshot from the last render. A row whose
    *  `modified` grew — or a session id not in this map — gets a one-shot "just
-   *  updated" flash. Empty until the first paint, so the initial list (incl. the
-   *  cache paint) never flashes wholesale. */
+   *  updated" flash. Empty until the first render, so the initial list (incl. the
+   *  cache render) never flashes wholesale. */
   private readonly modifiedById = new Map<string, number>();
   /** Ids to flash on the NEXT renderList, computed in render() only on a real data
    *  change. renderList consumes and clears it, so a local re-render (search /
    *  folder / group) never re-flashes rows that didn't actually update. */
   private pendingFreshIds: Set<string> | null = null;
+  /** The paint the list is owed: it was rendered while the Worktree body was showing.
+   *  Holds the ids that paint should flash. */
+  private owedPaint: { freshIds: Set<string> | null } | null = null;
   private query = "";
   /** The trailing search-input apply still waiting out VAULT_SEARCH_DEBOUNCE_MS. */
   private searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -328,8 +331,10 @@ export class VaultPanel {
       isContextMenuOpen: () => this.contextMenu.isOpen(),
       closeContextMenu: () => this.contextMenu.close(),
       // VaultPanel owns the list DOM: it resolves the active row live (anchoring)
-      // and owns the selection highlight (no cross-module rebind seam).
-      getActiveRow: () => this.findRow(this.preview.activeEntryId),
+      // and owns the selection highlight (no cross-module rebind seam). Under the
+      // Worktree body no row is laid out, and none may be painted, so every preview
+      // opened from there anchors to the hidden list and lands in the same place.
+      getActiveRow: () => (this.view === "worktree" ? this.listEl : this.findRow(this.preview.activeEntryId)),
       syncHighlight: () => this.applyActiveHighlight(),
       getInitialPreviewGeometry: deps.getInitialPreviewGeometry,
       persistPreviewGeometry: deps.persistPreviewGeometry,
@@ -627,6 +632,9 @@ export class VaultPanel {
       return;
     }
     this.view = next;
+    if (this.owedPaint) {
+      this.paintList(this.owedPaint.freshIds);
+    }
     this.syncView();
     this.syncSegmented();
     if (opts.persist !== false) {
@@ -1185,7 +1193,36 @@ export class VaultPanel {
     this.statusEl.replaceChildren(...(status ? [status] : []));
   }
 
+  /**
+   * Render the list for the current entries and filters. Under the Worktree body
+   * it is off screen, and building every row for each push or keystroke of the
+   * shared search is work nobody sees: only the latest render is owed, and
+   * `setView` paints it once when Sessions comes back.
+   */
   private renderList(): void {
+    // Record what this render stands for so the render() guard compares host
+    // responses against it — including renders triggered by local UI changes
+    // (search/filter/group), which call renderList directly.
+    this.lastRenderSig = this.currentSignature();
+    // Snapshot the `modified` values so the NEXT data change can detect grown / new
+    // rows; clear the one-shot flash set so a following local re-render (search /
+    // folder / group) doesn't re-flash rows that didn't actually update.
+    this.modifiedById.clear();
+    for (const e of this.entries) {
+      this.modifiedById.set(e.id, e.modified);
+    }
+    const freshIds = this.pendingFreshIds;
+    this.pendingFreshIds = null;
+
+    if (this.view === "worktree") {
+      this.owedPaint = { freshIds };
+      return;
+    }
+    this.paintList(freshIds);
+  }
+
+  private paintList(freshIds: Set<string> | null): void {
+    this.owedPaint = null;
     // Pull the freshest active-pane cwd before filtering so "This folder only"
     // reflects where the focused terminal is NOW. The pushed `setContextCwd`
     // value is captured at mount / pane-change, which can be null if OSC 7
@@ -1240,7 +1277,7 @@ export class VaultPanel {
       const overflow = group.entries.length - cap;
       const shown = expanded || overflow <= 0 ? group.entries : group.entries.slice(0, cap);
       for (const entry of shown) {
-        const fresh = this.pendingFreshIds?.has(entry.id) ?? false;
+        const fresh = freshIds?.has(entry.id) ?? false;
         const pinned = this.pinnedEntryIds.has(entry.id);
         const open = this.openEntryIds.has(entry.id);
         const attention = open ? this.entryAttention(entry.id) : undefined;
@@ -1268,20 +1305,6 @@ export class VaultPanel {
     // Restore the pre-rebuild scroll position (clamped by the browser to the new
     // content height). Keeps an auto-refresh update from scrolling the list.
     this.bodyEl.scrollTop = prevScrollTop;
-
-    // Record what we just painted so the render() guard compares host responses
-    // against the ACTUAL DOM projection — including renders triggered by local UI
-    // changes (search/filter/group), which call renderList directly.
-    this.lastRenderSig = this.currentSignature();
-
-    // Snapshot the painted `modified` values so the NEXT data change can detect
-    // grown / new rows; clear the one-shot flash set so a following local re-render
-    // (search / folder / group) doesn't re-flash rows that didn't actually update.
-    this.modifiedById.clear();
-    for (const e of this.entries) {
-      this.modifiedById.set(e.id, e.modified);
-    }
-    this.pendingFreshIds = null;
   }
 
   /** The list row for an entryId (or null). Matches on `dataset.entryId` rather
