@@ -113,6 +113,7 @@ export function getTerminalHtml(
 
     :root {
       --awt-tab-bar-height: 30px;
+      --awt-tab-max-width: 180px;
     }
     html, body {
       height: 100%;
@@ -148,6 +149,8 @@ export function getTerminalHtml(
     .tab-item {
       display: flex;
       align-items: center;
+      box-sizing: border-box;
+      max-width: var(--awt-tab-max-width);
       height: 100%;
       padding: 0 8px;
       cursor: pointer;
@@ -157,6 +160,13 @@ export function getTerminalHtml(
       border-right: 1px solid var(--vscode-tab-border, transparent);
       gap: 6px;
       flex-shrink: 0;
+    }
+    /* The name alone gives way at the maximum width, and from its end: the start
+       tells tabs apart. The full name is the tab's hover hint (TabBarUtils.ts). */
+    .tab-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .tab-item:hover {
       background: var(--vscode-tab-hoverBackground, rgba(255,255,255,0.05));

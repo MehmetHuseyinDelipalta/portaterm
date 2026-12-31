@@ -185,6 +185,13 @@ export function attachTooltip(target: HTMLElement, opts: AttachTooltipOptions = 
 /** Attribute a descendant carries to be served by `attachTooltipDelegate`. */
 export const TOOLTIP_ATTR = "data-tip";
 
+export interface TooltipDelegateOptions {
+  /** Text for a hinted element, read on hover and again on show. Defaults to its
+   *  `data-tip`. Return "" to show nothing — for a hint that only applies in a
+   *  state the element's markup does not carry, such as being cut off. */
+  getText?: (target: HTMLElement) => string;
+}
+
 /**
  * Serve hints for a whole subtree from one listener set on `container`.
  *
@@ -197,12 +204,14 @@ export const TOOLTIP_ATTR = "data-tip";
  * Uses the same widget, delay, and positioning as `attachTooltip`; the two
  * coexist on one page and share the single active target.
  */
-export function attachTooltipDelegate(container: HTMLElement): () => void {
+export function attachTooltipDelegate(container: HTMLElement, opts: TooltipDelegateOptions = {}): () => void {
   const doc = container.ownerDocument;
   if (doc) {
     ensureWidget(doc);
   }
   let described: HTMLElement | null = null;
+  const textOf = (target: HTMLElement): string =>
+    (opts.getText ? opts.getText(target) : (target.getAttribute(TOOLTIP_ATTR) ?? "")).trim();
 
   const clearDescribed = (): void => {
     if (described?.getAttribute("aria-describedby") === WIDGET_ID) {
@@ -228,13 +237,18 @@ export function attachTooltipDelegate(container: HTMLElement): () => void {
     if (target === currentTarget) {
       return;
     }
+    // A child of the container may carry its own `attachTooltip`. Its hint is
+    // not this delegate's to hide.
+    if (!target && !described) {
+      return;
+    }
     leave();
-    if (!target) {
+    if (!target || !textOf(target)) {
       return;
     }
     described = target;
     target.setAttribute("aria-describedby", WIDGET_ID);
-    scheduleShow(target, () => target.getAttribute(TOOLTIP_ATTR)?.trim() ?? "");
+    scheduleShow(target, () => textOf(target));
   };
   const onOut = (ev: Event): void => {
     const from = hintFor(ev.target);

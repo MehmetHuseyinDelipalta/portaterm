@@ -22,6 +22,7 @@ import {
   type TabBarScope,
   type TabKeyboardDeps,
 } from "./TabBarUtils";
+import { resetTooltipForTests } from "./ui/Tooltip";
 
 // ─── Helpers ────────────────────────────────────────────────────────
 
@@ -327,7 +328,7 @@ describe("renderTabBar", () => {
     expect(tabs[2].getAttribute("aria-label")).toBe("Done: Claude finished — not seen yet");
     expect(tabs[3].dataset.status).toBe("exited");
     expect(tabs[4].dataset.status).toBe("running");
-    expect(tabs[4].querySelector(".tab-status")?.getAttribute("title")).toBe("Claude is working");
+    expect(tabs[4].querySelector(".tab-status")?.getAttribute("data-tip")).toBe("Claude is working");
   });
 });
 
@@ -1314,6 +1315,175 @@ describe("tab overflow: active tab reveal and the +N mark", () => {
     deps.tabBarEl.querySelector<HTMLElement>(".tab-overflow")?.click();
     // t2 ends at 300; visible strip 220.
     expect(deps.tabBarEl.scrollLeft).toBe(80);
+  });
+});
+
+// ─── Tab hints ──────────────────────────────────────────────────────
+
+describe("the full name of a cut tab on hover", () => {
+  const BAR_WIDTH = 400;
+  const MARK_WIDTH = 30;
+  const LONG = "Canlıya alma: node, PostgreSQL ve sertifika kurulumu";
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    resetTooltipForTests();
+    vi.useRealTimers();
+  });
+
+  /** Where each tab's name sits; `full` is the text's own width. The bar starts at x = 50. */
+  function fakeNames(
+    names: Record<string, { left: number; width: number; full?: number }>,
+    barWidth = BAR_WIDTH,
+  ): void {
+    const boxOf = (el: HTMLElement) => names[el.closest<HTMLElement>(".tab-item")?.dataset.tabId ?? ""];
+    const isName = (el: HTMLElement) => el.classList.contains("tab-name");
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.id === "tab-bar" ? barWidth : isName(this) ? (boxOf(this)?.width ?? 0) : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      const box = isName(this) ? boxOf(this) : undefined;
+      return box ? (box.full ?? box.width) : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("tab-overflow") ? MARK_WIDTH : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.id === "tab-bar") {
+        return DOMRect.fromRect({ x: 50, y: 0, width: barWidth, height: 30 });
+      }
+      const box = isName(this) || this.classList.contains("tab-item") ? boxOf(this) : undefined;
+      return DOMRect.fromRect({ x: 50 + (box?.left ?? 0), y: 0, width: box?.width ?? 0, height: 30 });
+    });
+  }
+
+  function render(names: Record<string, string>, extra: Partial<RenderTabBarDeps> = {}): RenderTabBarDeps {
+    const terminals = new Map(Object.entries(names).map(([id, name]) => [id, { name }]));
+    const deps = createMockDeps({ terminals: terminals as never, activeTabId: "a", ...extra });
+    renderTabBar(deps);
+    return deps;
+  }
+
+  const tabEl = (deps: RenderTabBarDeps, id: string) =>
+    deps.tabBarEl.querySelector<HTMLElement>(`.tab-item[data-tab-id="${id}"]`)!;
+
+  function hover(el: Element): void {
+    el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    vi.advanceTimersByTime(300);
+  }
+
+  function shown(): string | null {
+    const el = document.body.querySelector<HTMLElement>(".webview-tooltip");
+    return el?.style.display === "block" ? el.textContent : null;
+  }
+
+  it("shows the whole name of a tab shortened by its maximum width", () => {
+    fakeNames({ a: { left: 20, width: 120, full: 300 } });
+    const deps = render({ a: LONG });
+    hover(tabEl(deps, "a").querySelector(".tab-name")!);
+    expect(shown()).toBe(LONG);
+    tabEl(deps, "a").dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    expect(shown()).toBeNull();
+  });
+
+  it("shows nothing for a name that is on screen in full, or without layout", () => {
+    const bare = render({ a: LONG });
+    hover(tabEl(bare, "a"));
+    expect(shown()).toBeNull();
+    // Half a pixel over each edge is rounding, not a cut.
+    fakeNames({ a: { left: -0.5, width: 401 } });
+    const deps = render({ a: "Terminal 1" });
+    hover(tabEl(deps, "a"));
+    expect(shown()).toBeNull();
+  });
+
+  it("shows the name of a tab cut by either edge of the bar, or by the +N mark", () => {
+    fakeNames({
+      a: { left: -20, width: 100 },
+      b: { left: 100, width: 100 },
+      c: { left: 290, width: 100 },
+      d: { left: 395, width: 100 },
+    });
+    const deps = render({ a: "past the left", b: "in view", c: "under the mark", d: "past the right" });
+    expect(deps.tabBarEl.querySelector(".tab-overflow")).not.toBeNull();
+    const hints = ["a", "b", "c", "d"].map((id) => {
+      hover(tabEl(deps, id));
+      return shown();
+    });
+    expect(hints).toEqual(["past the left", null, "under the mark", "past the right"]);
+  });
+
+  it("drops a leading spinner frame, and says when the terminal has exited", () => {
+    fakeNames({
+      a: { left: 0, width: 50, full: 90 },
+      b: { left: 60, width: 50, full: 90 },
+      c: { left: 120, width: 5, full: 9 },
+    });
+    const deps = createMockDeps({
+      terminals: new Map([
+        ["a", { name: "◐ Fix the build" }],
+        ["b", { name: "zsh", exited: true }],
+        ["c", { name: "⠋" }],
+      ]) as never,
+      activeTabId: "a",
+    });
+    renderTabBar(deps);
+    const hints = ["a", "b", "c"].map((id) => {
+      hover(tabEl(deps, id));
+      return shown();
+    });
+    expect(hints).toEqual(["Fix the build", "zsh (exited)", "⠋"]);
+  });
+
+  it("follows a rename, still through one listener set", () => {
+    fakeNames({ a: { left: 0, width: 50, full: 90 } });
+    const deps = createMockDeps({ terminals: new Map([["a", { name: "old" }]]) as never, activeTabId: "a" });
+    const listen = vi.spyOn(deps.tabBarEl, "addEventListener");
+    renderTabBar(deps);
+    renderTabBar({ ...deps, terminals: new Map([["a", { name: "zsh", customName: "new" }]]) as never });
+    expect(listen.mock.calls.filter(([type]) => type === "mouseover")).toHaveLength(1);
+    hover(tabEl(deps, "a"));
+    expect(shown()).toBe("new");
+  });
+
+  it("swaps the name for a mark's own meaning, with no native title to double it", () => {
+    fakeNames({ a: { left: 0, width: 50, full: 90 } });
+    const deps = createMockDeps({
+      terminals: new Map([["a", { name: LONG, pinned: true, activityStatus: "running" }]]) as never,
+      activeTabId: "a",
+      broadcastTabIds: new Set(["a"]),
+      zoomedTabIds: new Set(["a"]),
+    });
+    renderTabBar(deps);
+    const tab = tabEl(deps, "a");
+    hover(tab);
+    expect(shown()).toBe(LONG);
+    const hints = [".tab-status", ".tab-zoom-mark", ".tab-broadcast-mark", ".tab-pin"].map((selector) => {
+      hover(tab.querySelector(selector)!);
+      return shown();
+    });
+    expect(hints).toEqual([
+      "Terminal is producing output",
+      "Pane zoomed — other panes hidden",
+      "Broadcasting input to all panes",
+      "Pinned — right-click to unpin",
+    ]);
+    expect(tab.querySelectorAll("[title]")).toHaveLength(0);
+  });
+
+  it("hides when the tab is pressed, and when it closes under the pointer", async () => {
+    fakeNames({ a: { left: 0, width: 50, full: 90 }, b: { left: 60, width: 50, full: 90 } });
+    const deps = render({ a: "first", b: "second" });
+    hover(tabEl(deps, "b"));
+    tabEl(deps, "b").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(shown()).toBeNull();
+    hover(tabEl(deps, "b"));
+    expect(shown()).toBe("second");
+    renderTabBar({ ...deps, terminals: new Map([["a", { name: "first" }]]) as never });
+    await Promise.resolve();
+    expect(shown()).toBeNull();
   });
 });
 

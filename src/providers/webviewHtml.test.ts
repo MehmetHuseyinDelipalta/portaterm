@@ -50,13 +50,33 @@ describe("getTerminalHtml webview.js cache-buster (D11)", () => {
   });
 });
 
-describe("the responsive worktree scope control", () => {
-  function ruleFor(css: string, selector: string): string {
-    const at = css.indexOf(`${selector} {`);
-    expect(at, `no rule for ${selector}`).toBeGreaterThan(-1);
-    return css.slice(at, css.indexOf("}", at));
-  }
+function ruleFor(css: string, selector: string): string {
+  const at = css.indexOf(`${selector} {`);
+  expect(at, `no rule for ${selector}`).toBeGreaterThan(-1);
+  return css.slice(at, css.indexOf("}", at));
+}
 
+describe("the width of a tab", () => {
+  it("is capped, with the name shortened from its end and everything else kept whole", () => {
+    const css = getTerminalHtml(mockWebview(), vscode.Uri.file("/ext"), "sidebar");
+    expect(ruleFor(css, ":root")).toMatch(/--awt-tab-max-width:\s*\d+px/);
+    const tab = ruleFor(css, ".tab-item");
+    expect(tab).toContain("max-width: var(--awt-tab-max-width)");
+    // Padding and border count towards the cap.
+    expect(tab).toContain("box-sizing: border-box");
+    const name = ruleFor(css, ".tab-name");
+    // A flex item never shrinks below its text without min-width: 0.
+    expect(name).toContain("min-width: 0");
+    expect(name).toContain("overflow: hidden");
+    expect(name).toContain("text-overflow: ellipsis");
+    for (const fixed of [".tab-close", ".tab-pin", ".tab-icon", ".tab-broadcast-mark", ".tab-zoom-mark"]) {
+      expect(ruleFor(css, fixed), fixed).toContain("flex-shrink: 0");
+    }
+    expect(ruleFor(css, ".tab-status")).toContain("flex: 0 0 7px");
+  });
+});
+
+describe("the responsive worktree scope control", () => {
   it("puts the tab strip inside the framed terminal area", () => {
     const html = getTerminalHtml(mockWebview(), vscode.Uri.file("/ext"), "sidebar");
     expect(html).toMatch(

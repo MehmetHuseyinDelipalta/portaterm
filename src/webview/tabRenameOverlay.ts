@@ -164,7 +164,11 @@ export function repositionRenameOverlay(): void {
   const rect = nameEl.getBoundingClientRect();
   state.input.style.left = `${rect.left}px`;
   state.input.style.top = `${rect.top}px`;
-  state.input.style.width = `${Math.max(rect.width, 60)}px`;
+  // A name cut by the tab's maximum width is edited at its full width, as far as
+  // the bar reaches; the input floats over the tabs beside it.
+  const room = state.tabBarEl.getBoundingClientRect().right - rect.left;
+  const width = Math.max(rect.width, 60, Math.min(nameEl.scrollWidth, room));
+  state.input.style.width = `${width}px`;
   state.input.style.height = `${rect.height}px`;
 }
 

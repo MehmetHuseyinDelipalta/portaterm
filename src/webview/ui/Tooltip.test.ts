@@ -304,6 +304,46 @@ describe("attachTooltipDelegate", () => {
     expect(widget()?.style.display).toBe("none");
   });
 
+  it("reads the hint through getText, again on each show", () => {
+    const host = container();
+    let text = "first";
+    attachTooltipDelegate(host, { getText: (el) => `${el.dataset.tip}: ${text}` });
+    const r = row(host, "alpha");
+    hover(r);
+    text = "second";
+    vi.advanceTimersByTime(300);
+    expect(widget()?.textContent).toBe("alpha: second");
+  });
+
+  it("shows nothing, and describes nothing, for a hint getText leaves empty", () => {
+    const host = container();
+    attachTooltipDelegate(host, { getText: (el) => (el.dataset.tip === "alpha" ? "" : "shown") });
+    const a = row(host, "alpha");
+    const b = row(host, "beta");
+    hover(b);
+    vi.advanceTimersByTime(300);
+    expect(widget()?.textContent).toBe("shown");
+    hover(a);
+    vi.advanceTimersByTime(300);
+    expect(widget()?.style.display).toBe("none");
+    expect(a.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("leaves alone the hint of a child that carries its own attachTooltip", () => {
+    const host = container();
+    attachTooltipDelegate(host);
+    const own = document.createElement("div");
+    const child = document.createElement("span");
+    own.appendChild(child);
+    host.appendChild(own);
+    attachTooltip(own, { text: "own hint" });
+    own.dispatchEvent(new MouseEvent("mouseenter"));
+    vi.advanceTimersByTime(300);
+    hover(child);
+    expect(widget()?.style.display).toBe("block");
+    expect(widget()?.textContent).toBe("own hint");
+  });
+
   it("stops serving hints once disposed", () => {
     const host = container();
     const dispose = attachTooltipDelegate(host);

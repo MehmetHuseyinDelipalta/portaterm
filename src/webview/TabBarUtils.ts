@@ -9,7 +9,7 @@ import { getAllSessionIds, type SplitNode } from "./SplitModel";
 import { ContextMenuShell } from "./shared/contextMenuShell";
 import { type PaneAgentAttention, strongestAttention, type TerminalInstance } from "./state/WebviewStateStore";
 import { tabIconSvg } from "./tabIcons";
-import { attachTooltip } from "./ui/Tooltip";
+import { attachTooltip, attachTooltipDelegate, TOOLTIP_ATTR } from "./ui/Tooltip";
 import { getAgentIcon } from "./vault/agentIcons";
 import { ICON_BRANCH } from "./worktree/worktreeIcons";
 
@@ -365,6 +365,46 @@ function observeTabOverflow(tabBarEl: HTMLElement): void {
   }
   tabBarEl.addEventListener("scroll", () => syncTabOverflow(tabBarEl), { passive: true });
   overflowScrollListeners.add(tabBarEl);
+}
+
+// ─── Tab hints: the full name of a tab whose name is cut ───
+
+const hintedTabBars = new WeakSet<HTMLElement>();
+
+/**
+ * Whether part of the tab's name is off screen: shortened by the tab's maximum
+ * width, or past either edge of the bar's visible strip.
+ */
+function isTabNameCut(tabBarEl: HTMLElement, tab: HTMLElement): boolean {
+  const name = tab.querySelector<HTMLElement>(".tab-name");
+  if (!name) {
+    return false;
+  }
+  if (name.scrollWidth > name.clientWidth) {
+    return true;
+  }
+  const barLeft = tabBarEl.getBoundingClientRect().left;
+  const rect = name.getBoundingClientRect();
+  const visibleWidth = tabBarEl.clientWidth - stickyReserve(tabBarEl);
+  return rect.left - barLeft < -1 || rect.right - barLeft > visibleWidth + 1;
+}
+
+/**
+ * One listener set per bar. The marks inside a tab (status, pin, broadcast, zoom)
+ * carry their own hint, so pointing at one swaps the name for what it means
+ * instead of stacking a second popup on the first.
+ */
+function observeTabHints(tabBarEl: HTMLElement): void {
+  if (hintedTabBars.has(tabBarEl)) {
+    return;
+  }
+  attachTooltipDelegate(tabBarEl, {
+    getText: (target) =>
+      target.classList.contains("tab-item") && !isTabNameCut(tabBarEl, target)
+        ? ""
+        : (target.getAttribute(TOOLTIP_ATTR) ?? ""),
+  });
+  hintedTabBars.add(tabBarEl);
 }
 
 /** Pin glyph for a pinned tab — stroked with `currentColor` to follow the tab's text color. */
@@ -928,7 +968,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
       const pinMark = document.createElement("span");
       pinMark.className = "tab-pin";
       pinMark.innerHTML = PIN_ICON;
-      pinMark.title = "Pinned — right-click to unpin";
+      pinMark.dataset.tip = "Pinned — right-click to unpin";
       pinMark.hidden = true;
       tab.appendChild(pinMark);
 
@@ -937,7 +977,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
       const broadcastMark = document.createElement("span");
       broadcastMark.className = "tab-broadcast-mark";
       broadcastMark.innerHTML = BROADCAST_ICON;
-      broadcastMark.title = "Broadcasting input to all panes";
+      broadcastMark.dataset.tip = "Broadcasting input to all panes";
       broadcastMark.setAttribute("aria-hidden", "true");
       broadcastMark.hidden = true;
       tab.insertBefore(broadcastMark, nameSpan);
@@ -945,7 +985,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
       const zoomMark = document.createElement("span");
       zoomMark.className = "tab-zoom-mark";
       zoomMark.innerHTML = ZOOM_ICON;
-      zoomMark.title = "Pane zoomed — other panes hidden";
+      zoomMark.dataset.tip = "Pane zoomed — other panes hidden";
       zoomMark.setAttribute("aria-hidden", "true");
       zoomMark.hidden = true;
       // Outside the broadcast mark, which keeps its place against the name.
@@ -1043,11 +1083,13 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
     if (nameSpan.textContent !== renderedName) {
       nameSpan.textContent = renderedName;
     }
+    // Frame glyphs stripped: the popup is drawn once, so a spinner would sit frozen in it.
+    tab.dataset.tip = stripDecorations(renderedName) || renderedName;
 
     const { status, reason } = tabStatus(instance);
     const statusSpan = tab.querySelector<HTMLElement>(".tab-status")!;
     statusSpan.className = `tab-status tab-status-${status}`;
-    statusSpan.title = reason;
+    statusSpan.dataset.tip = reason;
     const statusLabel =
       status === "waiting" || status === "question" || status === "unseen"
         ? `${renderedName}: ${reason}`
@@ -1126,6 +1168,7 @@ export function renderTabBar(deps: RenderTabBarDeps): void {
   observeScopeDensity(tabBarEl);
   syncTabOverflow(tabBarEl);
   observeTabOverflow(tabBarEl);
+  observeTabHints(tabBarEl);
   // Only on a CHANGE of active tab: renders also come from PTY activity, and
   // re-revealing on each would yank back a bar the user scrolled by hand.
   if (revealedActiveTab.get(tabBarEl) !== activeTabId) {

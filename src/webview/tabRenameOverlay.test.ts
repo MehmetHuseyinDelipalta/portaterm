@@ -190,6 +190,29 @@ describe("tabRenameOverlay: target removal", () => {
     expect(isRenameOverlayOpen()).toBe(false);
   });
 
+  it("opens at a cut name's full width, but not past the end of the bar", () => {
+    const { tabBarEl, tabEl, nameSpan } = setupTabBar();
+    let nameLeft = 100;
+    vi.spyOn(nameSpan, "getBoundingClientRect").mockImplementation(() => DOMRect.fromRect({ x: nameLeft, width: 120 }));
+    vi.spyOn(nameSpan, "scrollWidth", "get").mockReturnValue(300);
+    vi.spyOn(tabBarEl, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, width: 500 }));
+    showRenameOverlay({
+      tabBarEl,
+      targetTabEl: tabEl,
+      initialValue: "a long name",
+      callbacks: { onCommit: vi.fn(), onCancel: vi.fn() },
+    });
+    const input = document.querySelector<HTMLInputElement>(".tab-rename-overlay")!;
+    expect(input.style.width).toBe("300px");
+    nameLeft = 300;
+    repositionRenameOverlay();
+    expect(input.style.width).toBe("200px");
+    // With less room than the name already takes, the name's own width stands.
+    nameLeft = 450;
+    repositionRenameOverlay();
+    expect(input.style.width).toBe("120px");
+  });
+
   it("repositionRenameOverlay is a no-op when no overlay is open", () => {
     expect(() => repositionRenameOverlay()).not.toThrow();
   });
