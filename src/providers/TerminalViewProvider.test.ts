@@ -27,7 +27,7 @@ vi.mock("./previewFileLink", () => ({
   })),
 }));
 
-import type * as vscode from "vscode";
+import * as vscode from "vscode";
 import { PINNED_TAB_CLOSE_REFUSED } from "../session/closeGates";
 import { createPaneEvidenceStore } from "../session/PaneEvidenceStore";
 import { SessionManager } from "../session/SessionManager";
@@ -240,10 +240,17 @@ describe("TerminalViewProvider: openFile dispatch", () => {
         stat: expect.any(Function),
         findFiles: expect.any(Function),
         showWarning: expect.any(Function),
-        showTextDocument: expect.any(Function),
+        openEditor: expect.any(Function),
         showQuickPick: expect.any(Function),
       }),
     );
+
+    // `showTextDocument` rejects binary files, so media links need `vscode.open`.
+    const executeCommand = vi.spyOn(vscode.commands, "executeCommand");
+    const uri = vscode.Uri.file("/ws/voice.mp3");
+    depsArg.openEditor(uri, undefined);
+    expect(executeCommand).toHaveBeenCalledWith("vscode.open", uri, undefined);
+    executeCommand.mockRestore();
 
     sm.dispose();
   });

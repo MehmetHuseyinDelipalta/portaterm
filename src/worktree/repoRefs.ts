@@ -2,7 +2,7 @@
 // See: asimov/changes/offer-every-ref-in-one-box/design.md D2, D3
 //      docs/design/worktree-create.md § 4.1
 
-import path from "node:path";
+import * as path from "node:path";
 import type { GitCommandRunner } from "./gitCommandRunner";
 
 /**
