@@ -7,6 +7,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.56.0] — 2026-12-31
+
+### Added
+
+- **Links printed by command-line tools open.** Tools such as `ls --hyperlink`, `fd`, ripgrep and AI CLIs can print text that carries a hidden link (OSC 8). Clicking one did nothing, because the confirmation it asked for cannot be shown in a VS Code view. Web links now open in your browser, and file links open in the editor, at the line they name. File links also show the hover preview, and ripgrep's `--hyperlink-format=vscode` links work too. Only web links and files on this machine open; any other kind of link is ignored.
+- **More file names are clickable.** A path in backticks, such as `` `src/a.ts` ``, opens the file, and so do names without a letter before the extension, such as `01.mp3` or `2026-12-31.log`, and paths next to Chinese or Japanese punctuation.
+
+### Changed
+
+- **The Worktree view does less work in the background.** To find which session a terminal belongs to, it read the stores of every agent, Cursor's IDE database included. It now reads only the store of the agent running there.
+- **The Sessions list is built only when you can see it.** With Worktrees showing, each list update and each letter typed in the search rebuilt every hidden session row. The list is now built once, when you switch back to it.
+
+### Fixed
+
+- **Audio, video, image and PDF files open from links and the file tree.** Clicking one did nothing, because Portaterm asked for a text editor. Files now open in whichever editor VS Code uses for that type.
+- **Links line up on lines with emoji, Chinese, Japanese or Korean text.** The underline and the clickable area were shifted to the left of the path, so its last characters did not respond.
+- **Expired terminals no longer come back after a restart.** Saved terminals dropped for being older than 7 days, too large or over the limit of 20 reappeared as nameless terminals in the side bar. They are now removed for good.
+
 ## [0.55.0] — 2026-12-31
 
 ### Changed
